@@ -139,6 +139,61 @@ def curvature(P):
     return num / np.maximum(np.hypot(d1[:, 0], d1[:, 1]) ** 3, 1e-9)
 
 
+def cut_line(m, x0, y0, yaw0, lmax=6.0):
+    """출발점에서 진행방향 수직으로 양쪽 벽까지 → (절단 점들, 양쪽 다 벽에 닿았는지)"""
+    t = np.array([math.cos(yaw0), math.sin(yaw0)])
+    nv = np.array([-t[1], t[0]])
+    p0 = np.array([x0, y0])
+    cut, hit = [], 0
+    for sg in (1, -1):
+        for l in np.arange(0, lmax, m.res / 2):
+            q = p0 + sg * nv * l
+            if m.clear(q[None])[0] <= 0.0:
+                hit += 1
+                break
+            cut.append(q)
+    return np.array(cut), hit == 2
+
+
+def _cross_count(A, B, T):
+    """선분 AB 와 폴리라인 T 의 교차 수"""
+    P, Q = T[:-1], T[1:]
+    d = B - A
+    e = Q - P
+    den = d[0] * e[:, 1] - d[1] * e[:, 0]
+    ok = np.abs(den) > 1e-12
+    w = P - A
+    u = np.where(ok, (w[:, 0] * e[:, 1] - w[:, 1] * e[:, 0]) / np.where(ok, den, 1), -1)
+    v = np.where(ok, (w[:, 0] * d[1] - w[:, 1] * d[0]) / np.where(ok, den, 1), -1)
+    return int(np.sum(ok & (u >= 0) & (u <= 1) & (v >= 0) & (v < 1)))
+
+
+def start_candidates(m, x0, y0, yaw0, traj, step=0.25):
+    """루프 추출에 쓸 출발선 후보. 먼저 출발 pose, 그다음 매핑 궤적을 따라 출발점에서 가까운 순(앞뒤 번갈아).
+    출발선이 섬(안쪽 벽)을 못 맞히고 방 양쪽 벽까지 가면 트랙이 두 쪽으로 갈려 루프가 안 닫힌다(2026-11-25 실차 지도)
+    → 궤적이 있으면 '출발선이 매핑 궤적과 딱 한 번 교차 + 양쪽 벽에 닿음'인 후보만 쓴다."""
+    yield (x0, y0, yaw0)
+    if traj is None or len(traj) < 10 or traj.shape[1] < 3:
+        return
+    T = np.asarray(traj, float)
+    s = np.concatenate([[0], np.cumsum(np.hypot(*np.diff(T[:, :2], axis=0).T))])
+    L = s[-1]
+    k0 = int(np.argmin(np.hypot(T[:, 0] - x0, T[:, 1] - y0)))
+    for dl in np.arange(step, L / 2, step):
+        for sg in (-1, 1):                       # 뒤(이미 지나온 쪽) 먼저: 매핑 끝 자세 바로 뒤가 보통 직선
+            j = int(np.argmin(np.abs(s - ((s[k0] + sg * dl) % L))))
+            x, y = T[j, 0], T[j, 1]
+            yaw = math.atan2(T[min(j + 3, len(T) - 1), 1] - T[max(j - 3, 0), 1],
+                             T[min(j + 3, len(T) - 1), 0] - T[max(j - 3, 0), 0])
+            cut, both = cut_line(m, x, y, yaw)
+            if not both or len(cut) < 2:
+                continue
+            a = cut[np.argmax(cut @ np.array([-math.sin(yaw), math.cos(yaw)]))]
+            b = cut[np.argmin(cut @ np.array([-math.sin(yaw), math.cos(yaw)]))]
+            if _cross_count(a, b, T[:, :2]) == 1:
+                yield (x, y, yaw)
+
+
 def extract_loop(m, x0, y0, yaw0, c_min):
     """출발선 절단 + 최소비용 경로로 트랙 한 바퀴 추출 (진행방향 순서)"""
     t = np.array([math.cos(yaw0), math.sin(yaw0)])
@@ -148,13 +203,7 @@ def extract_loop(m, x0, y0, yaw0, c_min):
         raise RuntimeError('출발점이 free 영역이 아님')
     passable = m.dist >= c_min
     cost = np.where(passable, 1.0 + 0.5 / np.maximum(m.dist, 0.05), np.inf)
-    cut = []
-    for sg in (1, -1):
-        for l in np.arange(0, 6.0, m.res / 2):
-            q = p0 + sg * nv * l
-            if m.clear(q[None])[0] <= 0.0:
-                break
-            cut.append(q)
+    cut = list(cut_line(m, x0, y0, yaw0)[0])
     r, c = m.rc(np.array(cut))
     r = np.round(r).astype(int)
     c = np.round(c).astype(int)
@@ -517,7 +566,8 @@ def avoid_dp(m, R, ds_st=0.3, verbose=True):
 
 def make(yml, x0=0.0, y0=0.0, yaw0=0.0, clear=0.30, kmax=1.25, out=None, verbose=True, traj=None, use_astar=False):
     t0 = time.time()
-    T = np.loadtxt(traj, delimiter=',', skiprows=1)[:, :2] if traj else None
+    T3 = np.loadtxt(traj, delimiter=',', skiprows=1, ndmin=2) if traj else None
+    T = T3[:, :2] if T3 is not None else None
     m = GridMap(yml, T, drop_blobs=True)
     m_full = GridMap(yml, T)
     if verbose and m.blobs.any():
@@ -527,20 +577,52 @@ def make(yml, x0=0.0, y0=0.0, yaw0=0.0, clear=0.30, kmax=1.25, out=None, verbose
     ref = None
     # 1) 빠른 방식: 최단선 + QP (장애물 없는 트랙은 대부분 여기서 끝)
     P = None
-    for c_min in (0.25, 0.20, 0.16, 0.13):
-        try:
-            P = extract_loop(m, x0, y0, yaw0, c_min)
-            P = deseam(m, P, (x0, y0), min(c_min, 0.16))
+    Lt = float(np.sum(np.hypot(*np.diff(T, axis=0).T))) if T is not None and len(T) > 1 else 0.0
+    for nc, (cx, cy, cyaw) in enumerate(start_candidates(m, x0, y0, yaw0, T3)):
+        if nc > 60:
             break
-        except RuntimeError:
-            pass
+        for c_min in (0.25, 0.20, 0.16, 0.13):
+            try:
+                P = extract_loop(m, cx, cy, cyaw, c_min)
+            except RuntimeError:
+                continue
+            Lp = float(np.sum(np.hypot(*np.diff(np.vstack([P, P[:1]]), axis=0).T)))
+            if Lt > 0 and Lp < 0.5 * Lt:         # 출발선 끝 너머로 새서 생긴 짧은 고리
+                P = None
+                continue
+            P = deseam(m, P, (cx, cy), min(c_min, 0.16))
+            break
+        if P is not None:
+            if nc and verbose:
+                print(f'  출발선 보정: 매핑 끝 자세에서 출발선이 트랙을 못 자름 → ({cx:.2f}, {cy:.2f}) 에서 추출')
+            break
     if P is not None:
-        q = optimize(m, P, clear, kmax, verbose=verbose)
+        try:
+            q = optimize(m, P, clear, kmax, verbose=verbose)
+        except Exception as e:              # 최단선이 무너지는 등(얇은 섬) → 아래 중앙 루프 다듬기로
+            if verbose:
+                print(f'  [QP] 실패: {e}')
+            q = (P, 0.0, 1e9, 0.0)
         if verbose:
             print(f'  [QP] 길이 {q[1]:.2f}m 최대곡률 {q[2]:.2f} 최소벽거리 {q[3]:.2f}m')
         if q[2] <= K_ACCEPT and q[3] >= min(clear, c_min) - 0.03:
             best, ref = q, P
-        elif q[3] < 0.12:
+        else:
+            # 최단선 QP 가 곡률을 못 맞춤(얇은 섬을 바짝 감는 U턴: 2026-11-25·12-02 실차 지도) →
+            # 추출 루프(중앙 선호)를 평활한 뒤 그 주변에서 QP 다듬기. 곡률·여유 만족하는 것 중 가장 짧은 것
+            cands = []
+            for sg in (4, 6, 8):
+                try:
+                    C = resample(ndimage.gaussian_filter1d(P, sg, axis=0, mode='wrap'), step=0.1)[0]
+                    cands.append(check(m, refine(m, C, clear, kmax, verbose=False)))
+                except Exception:
+                    pass
+            ok = [c for c in cands if c[2] <= K_ACCEPT and c[3] >= min(clear, c_min) - 0.06]
+            if ok:
+                best, ref = min(ok, key=lambda c: c[1]), P
+                if verbose:
+                    print(f'  중앙 루프 다듬기 채택: 길이 {best[1]:.2f}m 곡률 {best[2]:.2f} 여유 {best[3]:.2f}')
+        if best is None and q[3] < 0.12:
             # QP 결과가 벽/장애물에 너무 가까움 -> 추출 루프(중앙 선호)를 약하게 평활해 사용
             for sg in (4, 2, 1):
                 cand = check(m, resample(ndimage.gaussian_filter1d(P, sg, axis=0, mode='wrap'), step=0.1)[0])

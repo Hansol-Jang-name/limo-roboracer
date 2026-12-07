@@ -561,3 +561,25 @@ Jetson Nano 계획 시간, LIMO1 실제 라이다 사양(공개 저장소 값과
 - 이미지 v2(2026-12-03, dev setup.sh 기본): slam_toolbox 제거 + tf2_ros_py 명시 → 압축 해제 2.63 → 1.48 GB, 받기/tar 562 → **347 MB**. Docker Hub `tjdalsrb0428/limo-robot:v2` push, USB용 `/home/mksung0428/limo-robot_v2.tar`.
   ARM64 에뮬레이션에서 numpy/scipy/skimage, ackermann·limo_msgs, limo_race 빌드(44 s)·import·실행 파일 17개 확인. v1은 Hub에 남김(문제 시 `setup.sh limo_pro --image tjdalsrb0428/limo-robot:v1`).
   slam_mapper.py·config/slam·config/cartographer/limo_race_2d.lua 삭제(매핑은 loop_mapper만). 카메라는 쓰지 않음(라이다 + odom/IMU만).
+
+## 2026-12-07 명령 한 줄(dev) + 로봇 무관 개선(dev-run)
+- 브랜치: main(=ok-1202 성공 버전) ← **dev**(12-03 개선 + Enter 진행 + run.sh) ← **dev-run**(dev + 아래 개선). 다음 실습: dev 먼저, 이어서 dev-run. 절차서 `docs/practice_next.md`.
+- 기말 조건(사용자 전달): 방법 제한 없음(launch·sh·alias 무엇이든), **대회장에서 새로 매핑한 지도로 주행**, **어떤 Pro 를 받을지 모름** → 특정 지도·로봇에 맞춘 튜닝 금지.
+- **명령 한 줄**(dev): setup.sh 가 `~/Documents/race`(= scripts/real/run.sh) 생성. `~/Documents/race`(Q1 매핑부터) / `race skip`(저장 지도) / `race off`(전부 끔).
+  인자: skip, 지도 이름(기본 t1), 속도(기본 1.0), viz, `키:=값`(bringup 인자, 예 lite:=false, learn:=false, skip_raceline:=false).
+  run.sh: 컨테이너 확인(꺼져 있으면 start) → 드라이버(pro_driver.launch, setsid nohup, 로그 .run/driver.log) → wait_topics.py(/scan·/odom) → 컨테이너에서 bringup(docker exec -d) → 로그 tail + 키 전달(FIFO .run/ctl).
+  **SSH 끊겨도 드라이버·주행 계속**, 다시 run.sh 치면 이어 붙음. 시뮬 시험용 env: LIMO_CONTAINER, SUDO=, NO_DRIVER=1, LIMO_ENV.
+- **bringup 키**(dev): Enter = 다음(매핑 끝 저장 / READY 뒤 출발), y = 저장 경고 무시하고 진행, r = 재위치(/initialpose = _traj.csv 마지막 자세), Ctrl+C·q = 정지·종료(남은 limo_race 노드 SIGKILL 정리).
+  화면 전체를 `maps/real/logs/지도_MMDD_HHMMSS.log` 로 저장. 시뮬: Ctrl+C 2~3 s 에 완전 종료.
+- dev-run 추가:
+  1. **raceline 출발선 보완**: 출발선이 섬을 못 맞혀 방이 둘로 갈리면 매핑 궤적을 따라 후보(궤적과 1회 교차·양쪽 벽) 재시도. 최단선 QP 곡률 실패 시 중앙 루프 주변 refine.
+     11-25 t1125 추출 실패 → 12.12 m 곡률 1.28, t1125b 13.42 m 곡률 2.00 → 12.23 m 1.28. 시뮬 지도 결과 동일.
+  2. **조향 자동 보정**(robot_profile.SteerLearner, 기본 켬, learn:=false / --no-learn): IMU ω·바퀴 v로 실제 조향 atan(L·ω/v) vs 0.15 s 앞 명령 → RLS(0.997)로 실제 = k·명령 + b,
+     0.5 s 마다 배율 ±0.01·0점 ±0.002 씩 적용(한 번에 바꾸면 커브에서 출렁여 덕트 여유 0.08). 시뮬 '다른 로봇'(sim_pro_ack env SIM_STEER_GAIN=0.75 SIM_STEER_OFFSET=0.03):
+     끔 48.2/48.1/47.9 s |o| 0.08/0.15 → 켬 48.6/47.4/47.4 s |o| 0.04/0.10. 0점은 실제(+0.027)의 절반 정도만 잡음(시뮬 미끄럼 비선형 추정), 추적은 개선.
+  3. **위치 불확실 경고**(경고만): localizer 점수<0.45·퍼짐>0.25 m 2 s / 주행 노드는 진행 방향이 레이스라인과 반대 1.5 s 또는 1.2 m 이탈 2 s
+     (좁은 통로에선 180° 뒤집힌 자세도 점수 0.5~0.8 → 점수만으론 못 잡음). 납치 시험 1.9 s 뒤 경고, 정상 주행 오경고 0.
+  4. 레이스라인 벽 여유·곡률 한도: 덕트 트랙 길이 차 <0.3%, 실차 지도는 1~3% 들쭉날쭉 → **기본값(0.30, 1.25) 유지**.
+- 최종 회귀(dev-run, 다른 로봇): run.sh 전체 흐름 48.2/47.5/47.3 s 무접촉, 장애물(박스+가는 기둥) 49.1/48.5/48.3 s 박스 여유 0.184(범퍼 포함) 무접촉·탈출 0.
+- 시험 도구: `.sim_tmp/run_test.sh TAG RUNSEC`(run.sh 전체 흐름, SKIP=1, SIMENV, WORLD), `run_test2.sh`(r 재위치 + 납치 경고), `learn_cmp.sh`(LS, SIMENV, M), r2_full.sh SIMENV 지원.
+- 이미지 크기: 받기 347 MB(압축) → 로봇에서 1.48 GB 로 풀어 씀. USB tar(docker save)도 347 MB 압축 → load 도 풀기 시간은 같다(받기만 절약). 다음 실습에서 시간 측정.

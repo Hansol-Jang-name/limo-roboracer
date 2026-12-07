@@ -97,6 +97,7 @@ W_SIDE = 30.0
 OBS_RANGE = 5.5
 WALL_TOL = 0.22         # 정적맵 벽에서 이 이상 떨어진 스캔점 = 장애물
 OBS_MEM = 3.0
+LEARN = True            # 실차: 주행 중 조향 자동 보정(robot_profile.SteerLearner), --no-learn 으로 끔
 LOC_HALF = 6.0          # 로컬 장애물 격자 반경(m)
 USE_BLOB_PTS = False    # 지도 박스 셀을 장애물 점으로 추가(래스터 오차로 틈이 좁아져 기본 비활성, 회피는 라이다)
 M2O_TAU = 2.0           # map->odom 평활 시정수(s)
@@ -212,6 +213,9 @@ class Race(Node):
         if PROF is not None:            # 실차: 로봇에 맞는 명령(LIMO1 Twist /cmd_vel, Pro AckermannDrive /limo/ack_cmd)
             from robot_profile import CmdSender
             self.pub = CmdAdapter(CmdSender(self, PROF))
+            if LEARN:                   # 주행 중 조향 자동 보정(로봇마다 다른 배율·0점)
+                self.pub.s.enable_learning(self, lambda: self.v_meas, log=lambda s: print(s, flush=True),
+                                           group=MutuallyExclusiveCallbackGroup())
         else:
             self.pub = self.create_publisher(Twist, '/cmd_vel', 1)
         self.pub_path = self.create_publisher(Path, '/race/local_path', 1)
@@ -1172,6 +1176,7 @@ def main():
     ap.add_argument('--vmax', type=float, default=None, help='최고 속도 m/s (첫 실차 시험은 0.3~0.5)')
     ap.add_argument('--lite', action='store_true', help='계산 줄이기(Jetson Nano): 정거장 12개, 횡후보 0.12 m, 능선 3')
     ap.add_argument('--no-lite', action='store_true', help='실차 프로파일이 lite 를 기본으로 켜도(planner.lite) 끈다')
+    ap.add_argument('--no-learn', action='store_true', help='실차: 주행 중 조향 자동 보정 끄기(보정 파일 값 고정)')
     ap.add_argument('--global-only', action='store_true',
                     help='local planner 끔: 레이스라인만 추종(장애물 회피 없음, Q1 장애물 없는 맵 전용)')
     a = ap.parse_args()
@@ -1184,7 +1189,8 @@ def main():
         a.traj = stem + '_traj.csv'
     a.odom = a.init is None
     a.sim_time = True
-    global PROF, WB, REAR, K_MAX, TRACK_RATIO, V_MAX, M2O_TAU
+    global PROF, WB, REAR, K_MAX, TRACK_RATIO, V_MAX, M2O_TAU, LEARN
+    LEARN = not a.no_learn
     if a.vmax is not None:
         V_MAX = a.vmax
     if a.robot:

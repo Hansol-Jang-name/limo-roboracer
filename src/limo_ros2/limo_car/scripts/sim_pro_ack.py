@@ -30,6 +30,11 @@ class SimProAck(Node):
         self.board_max = p('board_max', 0.42)          # 드라이버: 보드값 제한
         self.b2c = p('board_to_center', 1.215)         # 가정: 실제 중심각 = 보드값 × 1.215
         self.timeout = p('cmd_timeout', 0.5)
+        # 로봇마다 다른 조향 흉내(시험용): 실제 중심각 = 위 계산 × SIM_STEER_GAIN + SIM_STEER_OFFSET(rad, + = 좌)
+        self.gain = float(os.environ.get('SIM_STEER_GAIN', '1.0'))
+        self.offset = float(os.environ.get('SIM_STEER_OFFSET', '0.0'))
+        if self.gain != 1.0 or self.offset != 0.0:
+            self.get_logger().warn(f'조향 흉내: 배율 {self.gain}, 0점 {self.offset:+.3f} rad')
         self.pub = self.create_publisher(Twist, '/ackermann_controller/cmd_vel', 1)
         self.create_subscription(AckermannDrive, '/limo/ack_cmd', self.on_cmd, 10)
         self.last = self.get_clock().now()
@@ -38,7 +43,7 @@ class SimProAck(Node):
 
     def on_cmd(self, m):
         board = max(-self.board_max, min(self.board_max, m.steering_angle / self.div))
-        delta = board * self.b2c
+        delta = board * self.b2c * self.gain + (self.offset if abs(m.speed) > 1e-3 else 0.0)
         v = m.speed
         yaw_rate = v * math.tan(delta) / self.L if abs(v) > 1e-6 else 0.0
         out = Twist()

@@ -4,7 +4,7 @@
   → READY 뜨면 다른 터미널에서  ros2 run limo_race go   (또는 ros2 topic pub --once /race/go std_msgs/msg/Empty)
   → 정지: Ctrl+C (controller 가 속도 0 보내고 종료)
 인자: calib:=auto  sim:=false  own_odom:=false  viz:=true  lite:=auto(계산 줄이기: auto = 로봇 프로파일 planner.lite, Pro 는 켬)  slow:=false(좁은 곳 감속)
-      global_only:=false(true = 회피 없이 레이스라인만)  go:=false(true = 바로 출발, 시험용)
+      learn:=true(주행 중 조향 자동 보정, false = 보정 파일 값 고정)  global_only:=false(true = 회피 없이 레이스라인만)  go:=false(true = 바로 출발, 시험용)
       map_server:=true(false = 지도를 이미 다른 map_server 가 발행 중일 때)
 """
 from launch import LaunchDescription
@@ -17,7 +17,7 @@ from launch_ros.parameter_descriptions import ParameterValue as V
 
 def generate_launch_description():
     d = dict(robot='limo_pro', calib='auto', map='map', vmax='1.0', sim='false', own_odom='false', viz='true',
-             lite='auto', slow='false', global_only='false', go='false', map_server='true')
+             lite='auto', slow='false', global_only='false', go='false', map_server='true', learn='true')
     args = [DeclareLaunchArgument(k, default_value=v) for k, v in d.items()]
     S = lambda k: V(C(k), value_type=str)    # noqa: E731
     B = lambda k: V(C(k), value_type=bool)   # noqa: E731
@@ -32,7 +32,7 @@ def generate_launch_description():
         Node(executable='local_planner', name='local_planner',
              parameters=[dict(robot, vmax=F('vmax'), lite=S('lite'), slow=B('slow'), global_only=B('global_only'))],
              **o),
-        Node(executable='controller', name='controller', parameters=[dict(robot, vmax=F('vmax'), go=B('go'))], **o),
+        Node(executable='controller', name='controller', parameters=[dict(robot, vmax=F('vmax'), go=B('go'), learn=B('learn'))], **o),
         Node(executable='odom_tf', name='odom_tf',
              arguments=[['robot:=', C('robot')], ['calib:=', C('calib')], ['sim:=', C('sim')]],
              condition=IfCondition(C('own_odom')), **o),

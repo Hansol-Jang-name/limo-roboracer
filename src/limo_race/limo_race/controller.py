@@ -29,7 +29,7 @@ from limo_race.planner_base import RaceBase, rd, stop_tf, wait_map_line
 
 from robot_profile import CmdSender  # noqa: E402
 
-PARAMS = dict(robot='limo_pro', calib='auto', sim=False, vmax=1.0, go=False)
+PARAMS = dict(robot='limo_pro', calib='auto', sim=False, vmax=1.0, go=False, learn=True)
 HOLD_T = 5.0            # 막힘을 알린 뒤 planner 응답(후진/탈출 경로)을 기다리며 정지하는 최대 시간
 
 
@@ -40,6 +40,9 @@ class Controller(RaceBase):
         cg_ctrl = MutuallyExclusiveCallbackGroup()
         cg_plan = MutuallyExclusiveCallbackGroup()
         self.pub = rd.CmdAdapter(CmdSender(self, rd.PROF))
+        if prm['learn']:                # 주행 중 조향 자동 보정(로봇마다 다른 배율·0점, 시험 때 어떤 Pro 를 받을지 모름)
+            self.pub.s.enable_learning(self, lambda: self.v_meas, log=lambda s: print(s, flush=True),
+                                       group=MutuallyExclusiveCallbackGroup())
         self.pub_ev = self.create_publisher(ControlEvent, '/race/control_event', 10)
         self.pub_pose = self.create_publisher(PoseStamped, '/race/car_pose', 1)
         self.create_subscription(Odometry, rd.PROF['topics']['odom'], self.on_odom, 10, callback_group=cg_ctrl)

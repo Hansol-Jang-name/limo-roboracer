@@ -59,6 +59,68 @@ def add_args(parser):
     return parser
 
 
+class SteerLearner:
+    """주행 중 조향 자동 보정: 실제 중심 조향각 = k × 조향 명령 + b 를 RLS(가중 최소제곱, 오래된 값은 천천히 잊음)로 추정.
+
+    실제 조향각 = atan(L·ω/v), ω = IMU 회전 속도(정지 중 편향 제거), v = 바퀴 odom 속도.
+    명령은 반응 지연(delay)만큼 앞의 값을 쓰고, 그 직전 구간 명령이 거의 일정할 때만 표본으로 쓴다.
+    로봇마다 다른 조향 배율·0점(시험 때 어떤 Pro 를 받을지 모름)을 보정 파일 없이 맞추는 용도.
+    """
+    K_LIM = (0.45, 1.4)
+    B_LIM = 0.10
+
+    def __init__(self, L, k0=1.0, b0=0.0, delay=0.15, lam=0.997):
+        import numpy as np
+        self.np = np
+        self.L, self.delay, self.lam = L, delay, lam
+        self.th = np.array([k0, b0], float)
+        self.P = np.diag([0.04, 0.0006])         # 사전 불확실성: 배율 ±0.2, 0점 ±0.025 rad
+        self.hist = []                           # (시각, 조향 명령, 속도 명령)
+        self.bias, self.nb = 0.0, 0
+        self.n = 0
+
+    def add_cmd(self, t, s, v):
+        self.hist.append((t, s, v))
+        while self.hist and t - self.hist[0][0] > 1.0:
+            self.hist.pop(0)
+
+    def update(self, t, v, w):
+        """IMU 한 표본. 반환: 표본으로 썼으면 True."""
+        np = self.np
+        last_v = self.hist[-1][2] if self.hist else 0.0
+        if abs(v) < 0.01 and abs(last_v) < 1e-3:           # 정지: 자이로 편향
+            self.nb += 1
+            self.bias += (w - self.bias) / min(self.nb, 200)
+            return False
+        if abs(v) < 0.25 or not self.hist:
+            return False
+        tc = t - self.delay
+        win = [h for h in self.hist if tc - 0.25 <= h[0] <= tc]
+        if len(win) < 3:
+            return False
+        ss = [h[1] for h in win]
+        if max(ss) - min(ss) > 0.02 or abs(ss[-1]) > 0.35:  # 명령이 변하는 중 / 조향 한계 근처(포화)는 제외
+            return False
+        wb = w - self.bias
+        if abs(v * wb) > 1.5:                               # 미끄러질 만한 횡가속도는 제외
+            return False
+        d = math.atan(self.L * wb / v)
+        x = np.array([ss[-1], 1.0])
+        r = d - x @ self.th
+        if abs(r) > 0.12:                                   # 튀는 값(충돌·바퀴 들림 등)
+            return False
+        Px = self.P @ x
+        g = Px / (self.lam + x @ Px)
+        self.th = self.th + g * r
+        self.P = (self.P - np.outer(g, Px)) / self.lam
+        sc = max(self.P[0, 0] / 0.04, self.P[1, 1] / 0.0006, 1.0)   # 직진만 오래 해도 공분산이 무한히 커지지 않게
+        self.P = self.P / sc
+        self.th[0] = min(max(self.th[0], self.K_LIM[0]), self.K_LIM[1])
+        self.th[1] = min(max(self.th[1], -self.B_LIM), self.B_LIM)
+        self.n += 1
+        return True
+
+
 class CmdSender:
     """원하는 (속도, 중심 조향각)을 로봇 종류에 맞는 메시지로 바꿔 발행한다.
 
@@ -88,6 +150,40 @@ class CmdSender:
             raise ValueError(f'알 수 없는 command.type: {self.kind}')
         self.pub = node.create_publisher(self._Msg, topic, qos)
         self.last = (0.0, 0.0)   # 실제로 보낸 (속도, 조향 명령)
+        self.lr = None
+
+    def enable_learning(self, node, get_v, log=print, group=None, min_samples=40):
+        """주행 중 조향 자동 보정 켜기(SteerLearner). get_v() = 지금 실제 속도(m/s). IMU 토픽은 프로파일 topics.imu."""
+        import time as _t
+        from rclpy.qos import qos_profile_sensor_data
+        from sensor_msgs.msg import Imu
+        k, tr = self.steer_scale, self.steer_trim
+        self.lr = SteerLearner(self.L, k0=k, b0=-k * tr)
+        self._lr_state = {'t_apply': 0.0, 't_log': 0.0, 'k_dec': 0}
+        self._lr_min = min_samples
+        self._lr_log = log
+        self._clock = _t.monotonic
+
+        def on_imu(m):
+            st = self._lr_state
+            st['k_dec'] += 1
+            if st['k_dec'] % 5:                  # 100 Hz → 20 Hz
+                return
+            t = self._clock()
+            self.lr.update(t, get_v(), m.angular_velocity.z)
+            if self.lr.n >= self._lr_min and t - st['t_apply'] > 0.5:
+                st['t_apply'] = t
+                kk, bb = float(self.lr.th[0]), float(self.lr.th[1])
+                # 천천히 옮긴다(0.5 s 마다 배율 ±0.01, 0점 ±0.002 rad): 커브 도중 조향 세기가 갑자기 바뀌면 출렁임
+                self.steer_scale += max(-0.01, min(0.01, kk - self.steer_scale))
+                self.steer_trim += max(-0.002, min(0.002, -bb / kk - self.steer_trim))
+            if t - st['t_log'] > 5.0 and self.lr.n > 0:
+                st['t_log'] = t
+                self._lr_log(f'[조향 자동보정] 배율 {self.steer_scale:.3f}, 0점 {self.steer_trim:+.4f} rad '
+                             f'(표본 {self.lr.n}{", 적용 중" if self.lr.n >= self._lr_min else ", 모으는 중"}, '
+                             f'자이로 편향 {self.lr.bias:+.4f})')
+        node.create_subscription(Imu, self.prof['topics']['imu'], on_imu, qos_profile_sensor_data, callback_group=group)
+        log(f'[조향 자동보정] 켬: 시작값 배율 {k:.3f}, 0점 {tr:+.4f} rad (IMU {self.prof["topics"]["imu"]})')
 
     def raw(self, v, steer):
         """보정·제한 적용 후 (속도 명령, 조향 명령) 계산만 한다(발행 안 함)."""
@@ -110,6 +206,8 @@ class CmdSender:
             m.steering_angle = s_cmd
         self.pub.publish(m)
         self.last = (v_cmd, s_cmd)
+        if self.lr is not None:
+            self.lr.add_cmd(self._clock(), s_cmd, v_cmd)
 
     def stop(self, n=5):
         for _ in range(n):

@@ -62,8 +62,16 @@ if [ -d "$CODE/src/limo_race" ]; then
     colcon build --symlink-install --base-paths src/limo_race src/limo_race_msgs --cmake-args -DBUILD_TESTING=OFF 2>&1 | tail -3" \
     || echo "[setup] 경고: limo_race 빌드 실패 → python3 버전 사용"
 fi
+# 짧은 실행 파일: ~/Documents/race [skip] [지도] [속도] = run.sh (로봇 설정 파일은 건드리지 않음, teardown 이 지움)
+cat > "$DOCS/race" <<EOS
+#!/bin/bash
+exec bash "$CODE/scripts/real/run.sh" "\$@"
+EOS
+chmod +x "$DOCS/race"
 echo
-echo "다음:"
+echo "준비 끝. 주행:  ~/Documents/race        (저장 지도로: ~/Documents/race skip,  끝낼 때: ~/Documents/race off)"
+echo
+echo "다음(단계별로 할 때):"
 echo "  (드라이버가 안 켜져 있으면 먼저) $(python3 -c "import yaml;print(yaml.safe_load(open('$CODE/config/robots/$ROBOT.yaml'))['host']['driver_launch'])" 2>/dev/null)"
 [ "$ROBOT" = limo1 ] && echo "    (LIMO1은 조교 컨테이너 yspark98/limo1_humble 안에서 실행 — 공지 참고)"
 echo "  sudo docker exec -it limo_race bash"

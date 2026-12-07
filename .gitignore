@@ -12,3 +12,4 @@ archive/old_logs/*.txt
 /*.world
 bags/
 maps/real/
+.run/

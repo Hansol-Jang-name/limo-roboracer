@@ -31,14 +31,30 @@ ros2 run limo_race go                        # 또는 ros2 topic pub --once /rac
 #    정지: A 에서 Ctrl+C (controller 가 속도 0 보내고 종료). 위험하면 조종기 SWB 가운데
 ```
 
-## 3. 통합본 (터미널 하나)
+## 3. 통합본 — 명령 한 줄 (run.sh, 로봇 호스트에서)
+처음 한 번 `setup.sh` 로 컨테이너를 만들어 둔 뒤, 로봇 SSH 창에서:
+```bash
+bash ~/Documents/limo-roboracer/scripts/real/run.sh            # Q1: 드라이버 → 매핑 → 레이스라인 → 주행 준비
+bash ~/Documents/limo-roboracer/scripts/real/run.sh skip       # Q2·Q3: 저장한 지도로 바로 주행 준비
+```
+| 키 | 동작 |
+|---|---|
+| Enter | 다음: 매핑 끝(출발점에 세운 뒤) → 저장 → 레이스라인 → READY / READY 뒤 → **출발** |
+| y Enter | 저장 경고(루프 보정 없음)일 때 그 지도로 진행 (Enter = 다시 저장) |
+| r Enter | 재위치: 차를 출발 위치(매핑 끝 자세)에 놓고 누름 → 위치추정 다시 잡음 |
+| Ctrl+C | 언제든 정지 명령 + 전부 종료 (드라이버는 켜 둠) |
+- 인자(순서 무관): `skip`, 지도 이름(기본 `t1`), 속도(기본 `1.0`), `viz`(노트북 RViz 중계), `키:=값`(bringup 인자, 예 `lite:=false`).
+- run.sh 가 하는 일: 컨테이너 확인(꺼져 있으면 켬) → 드라이버(`pro_driver.launch.py`)가 없으면 백그라운드로 실행 → /scan·/odom 들어올 때까지 대기
+  → 컨테이너 안에서 bringup 실행 → 로그를 보여 주고 키를 전달.
+- **SSH 가 끊겨도 드라이버·주행은 계속된다.** 다시 접속해 같은 명령(`run.sh`)을 치면 실행 중인 주행에 다시 연결된다. 비상 정지는 조종기 SWB 가운데.
+- 끝낼 때(teardown 전): `bash .../run.sh off` = 주행 + 드라이버 종료.
+- 로그: `maps/real/logs/지도_날짜_시각.log`(화면 전체), 드라이버 로그 `.run/driver.log`. USB 로 `maps/real` 폴더째 복사하면 지도·로그 모두.
+
+컨테이너 안에서 bringup 만 직접 쓸 때(드라이버는 따로):
 ```bash
 ros2 run limo_race bringup robot:=limo_pro map:=NAME vmax:=0.5
 ```
-1. 매핑 시작 → 한 바퀴 돌고 세운 뒤 **Ctrl+C** → 지도 저장 → 레이스라인 생성 → 주행 준비(READY)
-2. 다른 터미널에서 `ros2 run limo_race go`
-3. **Ctrl+C** → 정지 명령 후 전부 종료
-- 저장 실패(ICP 신뢰 낮음 등)면 매핑을 계속한다: 다시 Ctrl+C = 재시도, 3초 안에 Ctrl+C 두 번 = 종료.
+- 키는 위와 같다(Enter·y·r·Ctrl+C). 다른 터미널의 `ros2 run limo_race go` 로도 출발된다.
 - `skip_mapping:=true`(저장된 NAME 지도로 시작), `skip_raceline:=true`(NAME_raceline.csv 있으면 바로 주행).
 
 ## 4. launch 인자 (공통)

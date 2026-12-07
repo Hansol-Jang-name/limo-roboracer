@@ -869,6 +869,8 @@ class Race(Node):
             self.get_logger().info('출발!')
         x, y, yaw = p
         self.lap_check(tnow)
+        if PROF is not None:
+            self.check_lost(tnow, x, y, yaw)
         if tnow < self.recover_until:
             # 후진하며 차 앞머리를 가려던 방향으로 돌림 (yaw rate 부호 = 목표 회전 방향)
             cmd.linear.x = -0.3
@@ -914,6 +916,29 @@ class Race(Node):
                   f'v={self.v_meas:4.2f}/{vcmd:4.2f} o={st.get("o0", 0):+.2f} clr={st.get("cmin", 0):.2f} '
                   f'obs={st.get("nobs", 0)} {"BLOCK" if st.get("blocked") else ""}{" TIGHT" if st.get("tight") else ""} k={st.get("kk")} '
                   f'plan={st.get("pt", 0):.0f}ms', flush=True)
+
+    def check_lost(self, tnow, x, y, yaw):
+        """위치 잃음 경고(주행은 그대로): 추정 진행 방향이 레이스라인과 반대(> 90°) 1.5 s 이상 또는 레이스라인에서 1.2 m 넘게 2 s 이상.
+        좁은 통로에서는 방향이 뒤집힌 자세도 벽이 잘 맞아 localizer 점수로는 못 잡는다(시뮬 확인) → 레이스라인 기준으로 본다."""
+        if self.idx is None or self.man is not None or tnow < self.recover_until:
+            self.lost_t = None
+            return
+        i = int(self.idx) % self.n
+        he = math.atan2(math.sin(yaw - math.atan2(self.T[i, 1], self.T[i, 0])),
+                        math.cos(yaw - math.atan2(self.T[i, 1], self.T[i, 0])))
+        off = abs((x - self.R[i, 0]) * self.N[i, 0] + (y - self.R[i, 1]) * self.N[i, 1])
+        why = '진행 방향이 레이스라인과 반대' if abs(he) > math.pi / 2 else (f'레이스라인에서 {off:.1f} m' if off > 1.2 else None)
+        if why is None:
+            if getattr(self, 'lost_t', None) is not None and getattr(self, 'lost_warn', 0.0) > self.lost_t:
+                self.get_logger().info('위치 회복(레이스라인 방향·거리 정상)')
+            self.lost_t = None
+            return
+        if getattr(self, 'lost_t', None) is None:
+            self.lost_t = tnow
+        lim = 1.5 if abs(he) > math.pi / 2 else 2.0
+        if tnow - self.lost_t > lim and tnow - getattr(self, 'lost_warn', 0.0) > 3.0:
+            self.lost_warn = tnow
+            self.get_logger().warn(f'위치 불확실({why}) → 이상하면 정지 후 차를 출발 위치에 놓고 r Enter(재위치)')
 
     def check_stuck(self, tnow, vcmd, kap=0.0):
         if vcmd > 0.15 and abs(self.v_meas) < 0.04:

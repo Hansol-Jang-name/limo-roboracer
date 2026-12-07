@@ -36,6 +36,8 @@ A_TRANS, A_ROT = 0.03, 0.03     # 움직임 잡음: 이동량·회전량에 비�
                                  # 10 %면 U턴(원호 통로, 원 중심 회전 방향은 라이다로 구분 불가)에서 진행 방향으로 0.4 m·11° 흘러감(시뮬)
 A_FLOOR = (0.005, 0.005, 0.005)  # 매 갱신 최소 잡음 (m, m, rad)
 UPD_DIST, UPD_ANG = 0.03, math.radians(2)
+LOST_SCORE, LOST_SPREAD, LOST_SEC = 0.45, 0.25, 2.0   # 위치 불확실 경고: 점수 < 0.45 또는 퍼짐 > 0.25 m 가 2 s 이상
+                                                      # (정상: 시뮬 점수 0.77~0.98·퍼짐 ≤ 0.08 m, 실차 12-02 사람 많은 열린 방 0.62~0.75)
 
 
 def wrap(a):
@@ -84,6 +86,8 @@ class Localizer(Node):
         self.score = 0.0
         self.nupd = 0
         self.t_proc = []
+        self.t_bad = None               # 위치 불확실이 시작된 시각
+        self.t_warn = 0.0
 
     def reset(self, x, y, th, sxy, sth):
         self.p = np.column_stack([x + sxy * self.rng.standard_normal(N_PART),
@@ -194,12 +198,33 @@ class Localizer(Node):
             self.nupd += 1
             self.est = self.estimate()
             self.t_proc.append(time.perf_counter() - t0)
+            self.check_lost()
             # map→odom = est ∘ odom⁻¹
             e = self.est
             yo = e[2] - od[2]
             cy, sy = math.cos(yo), math.sin(yo)
             self.m2o = (e[0] - (cy * od[0] - sy * od[1]), e[1] - (sy * od[0] + cy * od[1]), yo)
         self.publish(m.header.stamp)
+
+    def spread(self):
+        e = self.est
+        return float(np.sqrt(np.average((self.p[:, 0] - e[0]) ** 2 + (self.p[:, 1] - e[1]) ** 2, weights=self.w)))
+
+    def check_lost(self):
+        """경고만 한다(주행은 그대로): 손으로 옮김·충돌·큰 미끄러짐 뒤 위치가 틀어졌을 가능성."""
+        now = time.monotonic()
+        sd = self.spread()
+        if self.score < LOST_SCORE or sd > LOST_SPREAD:
+            if self.t_bad is None:
+                self.t_bad = now
+            if now - self.t_bad > LOST_SEC and now - self.t_warn > 3.0:
+                self.t_warn = now
+                self.get_logger().warn(f'위치 불확실 {now - self.t_bad:.0f} s: 점수 {self.score:.2f}, 퍼짐 {sd:.2f} m '
+                                       f'→ 이상하면 정지 후 차를 출발 위치에 놓고 r Enter(재위치)')
+        elif self.t_bad is not None:
+            if self.t_warn > self.t_bad:
+                self.get_logger().info(f'위치 회복: 점수 {self.score:.2f}, 퍼짐 {sd:.2f} m')
+            self.t_bad = None
 
     def publish(self, stamp):
         if self.m2o is None:

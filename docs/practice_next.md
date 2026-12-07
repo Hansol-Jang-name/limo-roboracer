@@ -31,17 +31,21 @@ ssh -o ServerAliveInterval=5 wego@172.20.10.로봇IP
 ```
 비번 `wego`, 메뉴 `1`. 창은 **하나면 된다**(필요하면 같은 방법으로 하나 더).
 
-## 3. 코드·셋업 (25분) — 시간을 잰다
+## 3. 코드·셋업 — 시간을 잰다 (GitHub 저장소 public 확인)
+USB(`MINGYU`, 이미지 tar + go.sh)를 로봇에 꽂고:
+```bash
+bash /media/wego/MINGYU/go.sh
+```
+- go.sh = 이전 주행 끄기 → 코드 받기(dev) → USB 이미지 load(이미 있으면 생략) → 컨테이너·빌드. 끝에 `[go] 셋업 시간 __ s` 기록.
+- sudo 비번 `wego`. `코드 받기 실패`면 인터넷·저장소 public 확인.
+- USB 가 없을 때(Docker Hub pull):
 ```bash
 rm -rf ~/Documents/limo-roboracer
 git clone -b dev --depth 1 --filter=blob:none --sparse https://github.com/tjdalsrb0428-cloud/limo-roboracer.git ~/Documents/limo-roboracer
 cd ~/Documents/limo-roboracer && git sparse-checkout set scripts config docker docs src/limo_race src/limo_race_msgs
 time bash scripts/real/setup.sh limo_pro
 ```
-- 걸린 시간 기록: pull ____ 분 (받기 ____ / 풀기 ____). 멈추면 Ctrl+C 후 같은 명령 다시.
-- **USB 비교(시간 남으면 정리 단계 전에)**: `sudo docker rmi tjdalsrb0428/limo-robot:v2` 후
-  `time bash scripts/real/setup.sh limo_pro --tar /media/wego/USB이름/limo-robot_v2.tar` → ____ 분. (USB 경로: `ls /media/wego/`)
-- 끝에 `준비 끝. 주행: ~/Documents/race` 가 나오면 성공.
+- 끝에 `준비 끝. 주행: ~/Documents/race` 가 나오면 성공. USB 는 빼도 된다.
 
 ## 4. dev 시험 (35분)
 ### 4-1. Q1 흐름 (매핑부터)
@@ -75,11 +79,11 @@ time bash scripts/real/setup.sh limo_pro
 - 로그는 자동 저장(`maps/real/logs/`) → 화면 복사 안 해도 됨. 영상은 시험 번호를 말하고 찍기.
 
 ## 5. dev-run 시험 (30분)
-### 5-1. 바꾸기 (2분, 지도는 그대로 씀)
+### 5-1. 바꾸기 (2분, 지도는 그대로 남는다)
 ```bash
-~/Documents/race off
-cd ~/Documents/limo-roboracer && git fetch --depth 1 origin dev-run && git checkout -B dev-run FETCH_HEAD
-bash scripts/real/setup.sh limo_pro          # 이미지 있음 → 컨테이너 다시 만들고 빌드만(1분)
+bash /media/wego/MINGYU/go.sh dev-run        # USB 없으면: ~/Documents/race off 후 아래 두 줄
+# cd ~/Documents/limo-roboracer && git fetch --depth 1 origin dev-run && git checkout -B dev-run FETCH_HEAD
+# bash scripts/real/setup.sh limo_pro
 ```
 ### 5-2. 시험
 | # | 시험 | 명령 | 기록 |

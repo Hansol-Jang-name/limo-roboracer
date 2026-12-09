@@ -4,6 +4,8 @@
 #   bash ~/Documents/limo-roboracer/scripts/real/run.sh skip       # 저장한 지도·레이스라인으로 바로 주행 준비 (Q2·Q3)
 #   bash ~/Documents/limo-roboracer/scripts/real/run.sh given /경로/지도.yaml   # 제공 지도(기말): 매핑 없음, 레이스라인 LIMO 에서 생성,
 #        출발 위치 자동 찾기(로봇을 놓으면 '[위치] 확정' → READY 뒤 Enter = 출발). 조종기 SWB 가운데 = 일시정지, 위로 = 재출발
+#        지도 옆에 이름_raceline.csv 가 있으면 그걸 쓴다(연습용: 열린 방은 궤적 없이 레이스라인이 불안정). 없으면 LIMO 에서 생성
+#   bash .../run.sh export 이름    # (연습) 매핑한 지도를 '제공 지도'처럼: pgm/yaml(+레이스라인)만 maps/given/이름g.* 로 (궤적 빼고)
 #   인자(순서 무관): skip | 지도이름(기본 t1) | 속도(기본 1.0) | viz(노트북 RViz 중계) | 키:=값(bringup 인자 그대로, 예 lite:=false)
 #   bash .../run.sh off        # 주행 정지 + 드라이버까지 종료(실습 끝, teardown 전)
 # 키: Enter = 다음(매핑 끝·저장 / READY 뒤 출발), y Enter = 저장 경고 무시하고 진행, r Enter = 재위치, Ctrl+C = 정지·종료
@@ -15,11 +17,12 @@ CODE=$(cd "$(dirname "$0")/../.." && pwd)
 C=${LIMO_CONTAINER:-limo_race}
 SUDO=${SUDO-sudo}
 ROBOT=${LIMO_ROBOT:-limo_pro}
-MAP=t1; V=1.0; SKIP=false; VIZ=false; OFF=""; EXTRA=""; GIVEN=""
+MAP=t1; V=1.0; SKIP=false; VIZ=false; OFF=""; EXTRA=""; GIVEN=""; EXPORT=""; GYAML=""
 for a in "$@"; do
   case "$a" in
     skip) SKIP=true;;
     given) GIVEN=1;;
+    export) EXPORT=1;;
     *.yaml) GIVEN=1; GYAML=$a;;
     off) OFF=1;;
     viz) VIZ=true;;
@@ -59,6 +62,18 @@ if [ -n "$OFF" ]; then
   say "끝"; exit 0
 fi
 
+# ---------- export: 매핑 지도 → 제공 지도 흉내(연습) ----------
+if [ -n "$EXPORT" ]; then
+  S=$CODE/maps/real/$MAP; G=$CODE/maps/given
+  [ -f "$S.yaml" ] || { say "지도 없음: $S.yaml (먼저 매핑)"; exit 1; }
+  $SUDO docker exec "$C" bash -c "mkdir -p $G && cp $S.pgm $G/${MAP}g.pgm && python3 -c \"
+import yaml; y=yaml.safe_load(open('$S.yaml')); y['image']='${MAP}g.pgm'; yaml.safe_dump(y, open('$G/${MAP}g.yaml','w'), sort_keys=False)\" \
+    && { [ ! -f ${S}_raceline.csv ] || cp ${S}_raceline.csv $G/${MAP}g_raceline.csv; }" || { say "내보내기 실패"; exit 1; }
+  say "제공 지도 흉내: $G/${MAP}g.yaml $( [ -f ${S}_raceline.csv ] && echo '+ 레이스라인(매핑 궤적으로 만든 것)')  (궤적 없음)"
+  say "연습 시작:  ~/Documents/race given $G/${MAP}g.yaml"
+  exit 0
+fi
+
 # ---------- 보기 + 키 전달 (이미 돌고 있으면 여기로 바로) ----------
 attach() {
   local LOGF; LOGF=$(cat "$RUN/log" 2>/dev/null)
@@ -71,7 +86,8 @@ attach() {
     for _ in $(seq 40); do running || break; sleep 0.5; done
     running && { say "응답 없음 → 강제 종료"; $SUDO docker exec "$C" pkill -9 -f "lib/limo_race/"; }
     sleep 1; kill $TAIL 2>/dev/null
-    say "정지 완료. 다시 달리려면: bash $0 skip   (드라이버는 켜져 있음, 끌 때: bash $0 off)"
+    if [ -n "$GIVEN" ]; then say "정지 완료. 다시 달리려면: 같은 명령(race given ...) 다시   (끌 때: race off)"
+    else say "정지 완료. 다시 달리려면: bash $0 skip   (드라이버는 켜져 있음, 끌 때: bash $0 off)"; fi
     exit 0
   }
   trap stopall INT TERM
@@ -123,7 +139,13 @@ if [ -n "$GIVEN" ]; then
     $SUDO docker exec "$C" bash -c "mkdir -p $D && cp '$IMG' $D/$MAP.pgm && python3 -c \"
 import yaml; y=yaml.safe_load(open('$GYAML')); y['image']='$MAP.pgm'; yaml.safe_dump(y, open('$D/$MAP.yaml','w'), sort_keys=False)\" \
       && rm -f $D/${MAP}_traj.csv $D/${MAP}_raceline.csv $D/${MAP}_raceline.png" || { say "지도 복사 실패"; exit 1; }
-    say "제공 지도 → $D/$MAP.yaml (궤적·레이스라인 없음, LIMO 에서 생성)"
+    GL="${GYAML%.yaml}_raceline.csv"
+    if [ -f "$GL" ]; then          # 연습: 함께 준 레이스라인 사용(시험은 pgm/yaml 만 → LIMO 에서 생성)
+      $SUDO docker exec "$C" cp "$GL" $D/${MAP}_raceline.csv && SKIPRL=true
+      say "제공 지도 → $D/$MAP.yaml + 함께 있던 레이스라인 사용(연습)"
+    else
+      say "제공 지도 → $D/$MAP.yaml (궤적·레이스라인 없음, LIMO 에서 생성)"
+    fi
   fi
 fi
 

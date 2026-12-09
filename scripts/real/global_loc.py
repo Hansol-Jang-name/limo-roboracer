@@ -13,7 +13,7 @@ import numpy as np
 SIG = 0.06              # 정밀 점수 가우시안 폭(m)
 SIG_C = 0.15            # 거친 탐색 점수 폭: 격자(0.1 m, 4°) 오차로 먼 빔이 빗나가도 정답 후보가 남게
 STEP_XY, STEP_TH = 0.10, math.radians(4)
-N_COARSE, N_FINE = 60, 250
+N_COARSE, N_FINE = 60, 120   # 후보 수(top 50)가 정확도에 중요: top 20 이면 잘못 확정 생김. 코어 1개 1.3 s(노트북)
 MIN_CLEAR = 0.12        # 차 중심이 벽에서 이 거리 이상인 칸만 후보
 OK_SCORE = 0.45         # 확정 최소 점수
 OK_MARGIN = 0.06        # 1등 - 2등 최소 차이(스캔 1장)

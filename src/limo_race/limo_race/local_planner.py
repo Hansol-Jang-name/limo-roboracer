@@ -65,6 +65,7 @@ class LocalPlanner(RaceBase):
         self.create_subscription(Odometry, T['odom'], self.on_odom, 10, callback_group=cg_ctrl)
         self.create_subscription(Empty, '/race/go', self.on_go, 10, callback_group=cg_ctrl)
         self.create_subscription(ControlEvent, '/race/control_event', self.on_event, 10, callback_group=cg_plan)
+        self.setup_status(cg_plan, announce=False)         # SWB 일시정지 중 계획·탈출 판단 멈춤
         self.man = None
         self.t_man = 0.0
         self.blocked_t = None

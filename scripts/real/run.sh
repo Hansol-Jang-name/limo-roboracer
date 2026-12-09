@@ -2,6 +2,8 @@
 # 명령 한 줄로 주행까지: 드라이버(로봇 호스트) + 우리 컨테이너 + bringup(매핑 → 레이스라인 → 주행).
 #   bash ~/Documents/limo-roboracer/scripts/real/run.sh            # 매핑부터 (Q1)
 #   bash ~/Documents/limo-roboracer/scripts/real/run.sh skip       # 저장한 지도·레이스라인으로 바로 주행 준비 (Q2·Q3)
+#   bash ~/Documents/limo-roboracer/scripts/real/run.sh given /경로/지도.yaml   # 제공 지도(기말): 매핑 없음, 레이스라인 LIMO 에서 생성,
+#        출발 위치 자동 찾기(로봇을 놓으면 '[위치] 확정' → READY 뒤 Enter = 출발). 조종기 SWB 가운데 = 일시정지, 위로 = 재출발
 #   인자(순서 무관): skip | 지도이름(기본 t1) | 속도(기본 1.0) | viz(노트북 RViz 중계) | 키:=값(bringup 인자 그대로, 예 lite:=false)
 #   bash .../run.sh off        # 주행 정지 + 드라이버까지 종료(실습 끝, teardown 전)
 # 키: Enter = 다음(매핑 끝·저장 / READY 뒤 출발), y Enter = 저장 경고 무시하고 진행, r Enter = 재위치, Ctrl+C = 정지·종료
@@ -13,10 +15,12 @@ CODE=$(cd "$(dirname "$0")/../.." && pwd)
 C=${LIMO_CONTAINER:-limo_race}
 SUDO=${SUDO-sudo}
 ROBOT=${LIMO_ROBOT:-limo_pro}
-MAP=t1; V=1.0; SKIP=false; VIZ=false; OFF=""; EXTRA=""
+MAP=t1; V=1.0; SKIP=false; VIZ=false; OFF=""; EXTRA=""; GIVEN=""
 for a in "$@"; do
   case "$a" in
     skip) SKIP=true;;
+    given) GIVEN=1;;
+    *.yaml) GIVEN=1; GYAML=$a;;
     off) OFF=1;;
     viz) VIZ=true;;
     *:=*) EXTRA="$EXTRA $a";;
@@ -58,7 +62,7 @@ fi
 # ---------- 보기 + 키 전달 (이미 돌고 있으면 여기로 바로) ----------
 attach() {
   local LOGF; LOGF=$(cat "$RUN/log" 2>/dev/null)
-  say "Enter = 다음/출발,  y Enter = 그 지도로 진행,  r Enter = 재위치,  Ctrl+C = 정지·종료   (로그 $LOGF)"
+  say "Enter = 다음/출발,  y Enter = 그 지도로 진행,  r Enter = 재위치,  Ctrl+C = 정지·종료,  조종기 SWB 가운데 = 일시정지 / 위 = 재출발   (로그 $LOGF)"
   tail -n 40 -F "$LOGF" 2>/dev/null &
   TAIL=$!
   stopall() {
@@ -105,13 +109,31 @@ if [ -z "$NO_DRIVER" ]; then
   fi
 fi
 
+# ---------- 1.5) 제공 지도: maps/real/이름 으로 복사(궤적·레이스라인 없이 = 시험 조건) ----------
+SKIPMAP=$SKIP; SKIPRL=$SKIP
+if [ -n "$GIVEN" ]; then
+  SKIPMAP=true; SKIPRL=false
+  if [ -n "$GYAML" ]; then
+    GYAML=$(readlink -f "$GYAML")
+    [ -f "$GYAML" ] || { say "지도 파일 없음: $GYAML"; exit 1; }
+    MAP=$(basename "$GYAML" .yaml)
+    IMG=$(python3 -c "import yaml,sys,os; y=yaml.safe_load(open(sys.argv[1])); p=y['image']; print(p if os.path.isabs(p) else os.path.join(os.path.dirname(sys.argv[1]), p))" "$GYAML")
+    [ -f "$IMG" ] || { say "지도 이미지 없음: $IMG"; exit 1; }
+    D=$CODE/maps/real
+    $SUDO docker exec "$C" bash -c "mkdir -p $D && cp '$IMG' $D/$MAP.pgm && python3 -c \"
+import yaml; y=yaml.safe_load(open('$GYAML')); y['image']='$MAP.pgm'; yaml.safe_dump(y, open('$D/$MAP.yaml','w'), sort_keys=False)\" \
+      && rm -f $D/${MAP}_traj.csv $D/${MAP}_raceline.csv $D/${MAP}_raceline.png" || { say "지도 복사 실패"; exit 1; }
+    say "제공 지도 → $D/$MAP.yaml (궤적·레이스라인 없음, LIMO 에서 생성)"
+  fi
+fi
+
 # ---------- 2) bringup (컨테이너 안, SSH 와 무관하게 계속) ----------
 LOGF=$CODE/maps/real/logs/${MAP}_$(date +%m%d_%H%M%S).log
 $SUDO docker exec "$C" bash -c "mkdir -p '$(dirname "$LOGF")' && : > '$LOGF'"     # 지도 폴더 주인이 컨테이너 계정일 수 있음
 echo "$LOGF" > "$RUN/log"
 rm -f "$CTL"
 $SUDO docker exec -d "$C" bash -c "$ENV; exec ros2 run limo_race bringup robot:=$ROBOT map:=$MAP vmax:=$V \
-  skip_mapping:=$SKIP skip_raceline:=$SKIP viz:=$VIZ ctl:=$CTL log:=$LOGF $EXTRA > /dev/null 2>&1"
+  skip_mapping:=$SKIPMAP skip_raceline:=$SKIPRL viz:=$VIZ ctl:=$CTL log:=$LOGF $EXTRA > /dev/null 2>&1"
 for _ in $(seq 20); do [ -p "$CTL" ] && break; sleep 0.5; done
 [ -p "$CTL" ] || { say "bringup 이 시작되지 않음 → 로그:"; tail -n 20 "$LOGF"; exit 1; }
 attach

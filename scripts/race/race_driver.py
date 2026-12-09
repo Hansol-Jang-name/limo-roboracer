@@ -99,6 +99,8 @@ WALL_TOL = 0.22         # 정적맵 벽에서 이 이상 떨어진 스캔점 = �
 OBS_MEM = 3.0
 LEARN = True            # 실차: 주행 중 조향 자동 보정(robot_profile.SteerLearner), --no-learn 으로 끔
 ALIGN = True            # 출발 전 레이스라인을 차 위치·방향에 맞춤(출발 위치 아무 곳), --no-align 으로 끔
+MANUAL_MODES = (3,)     # 실차 /limo_status control_mode 중 조종기 모드(SWB 가운데) 값 = E-stop.
+                        # 실측: 0 대기, 1 코드 명령 중, 3 조종기(11-18·12-02). 바뀔 때마다 로그로 남김
 LOC_HALF = 6.0          # 로컬 장애물 격자 반경(m)
 USE_BLOB_PTS = False    # 지도 박스 셀을 장애물 점으로 추가(래스터 오차로 틈이 좁아져 기본 비활성, 회피는 라이다)
 M2O_TAU = 2.0           # map->odom 평활 시정수(s)
@@ -218,6 +220,7 @@ class Race(Node):
         self.create_subscription(Odometry, T['odom'], self.on_odom, 10, callback_group=cg_ctrl)
         # 출발 신호(/race/go): python3 scripts/race/go.py 또는 ros2 topic pub --once /race/go std_msgs/msg/Empty
         self.create_subscription(Empty, '/race/go', self.on_go, 10, callback_group=cg_ctrl)
+        self.setup_status(cg_ctrl, announce=True)
         self.pub_line.publish(self.to_path(self.R[::4]))
         # 불러온 지도를 /map 으로 발행(저장된 지도로 시작할 때 RViz 에 지도 표시. 매퍼가 없을 때만 의미)
         self.pub_map = self.create_publisher(OccupancyGrid, '/map', qtl)
@@ -395,6 +398,80 @@ class Race(Node):
         c[35] = 0.03 ** 2
         msg.pose.covariance = c
         self.pub_init.publish(msg)
+
+    # ---------- E-stop(조종기 SWB) 일시정지·재출발 ----------
+    def setup_status(self, group, announce):
+        """실차: /limo_status 의 control_mode 로 조종기 모드(SWB 가운데 = E-stop) 감지.
+        멈춘 동안 '명령했는데 안 움직임'을 막힘으로 오판해 탈출 기동·후진을 쌓아 두면 SWB 를 올리는 순간 그 기동부터 나감
+        → 일시정지 동안 막힘 판단·기동·가상 장애물을 지우고, localizer 에 재위치(현재 위치 반경 1 m) 요청.
+        SWB 를 다시 올리면(조종기 모드 해제) 엔터 없이 바로 재출발. announce: 재위치·출발 알림을 보낼 노드(하나만)"""
+        self.paused = False
+        self.cmode = None
+        if PROF is None:
+            return
+        try:
+            from limo_msgs.msg import LimoStatus
+        except ImportError:
+            print('[상태] limo_msgs 없음 → SWB 일시정지 감지 끔', flush=True)
+            return
+        self.create_subscription(LimoStatus, PROF['topics'].get('status', '/limo_status'), self.on_status, 10,
+                                 callback_group=group)
+        if announce:
+            self.pub_reloc = self.create_publisher(Empty, '/race/relocalize', 1)
+            self.pub_resume = self.create_publisher(Empty, '/race/go', 1)
+            from std_msgs.msg import Bool
+            self.loc_ok = True
+            self.create_subscription(Bool, '/race/loc_ok', self.on_loc_ok, QoSProfile(
+                depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL, reliability=ReliabilityPolicy.RELIABLE),
+                callback_group=group)
+
+    def on_loc_ok(self, m):
+        self.loc_ok = bool(m.data)
+        if self.loc_ok and self.paused and self.cmode is not None and self.cmode not in MANUAL_MODES:
+            self.resume()               # SWB 는 이미 올라가 있었고 재위치가 이제 확정
+    def on_status(self, m):
+        cm = int(m.control_mode)
+        if cm != self.cmode:
+            print(f'[상태] control_mode {self.cmode} → {cm}{" (조종기)" if cm in MANUAL_MODES else ""}', flush=True)
+            self.cmode = cm
+        if cm in MANUAL_MODES:
+            if self.go and not self.paused:
+                self.pause()
+        elif self.paused:
+            self.resume()
+
+    def clear_recovery(self):
+        self.man = None
+        self.stuck_t = None
+        self.recover_until = 0.0
+        self.virt = []
+        self.blocked_t = None
+        self.plan = None
+        self.prev_o = None
+        self.sides = []
+        for k, v in (('hold_until', 0.0), ('stalled', False)):      # ROS2 controller 전용 상태
+            if hasattr(self, k):
+                setattr(self, k, v)
+
+    def pause(self):
+        self.paused = True
+        self.clear_recovery()
+        if hasattr(self, 'pub_reloc'):
+            self.pub_reloc.publish(Empty())
+        print('[정지] 조종기 모드(SWB) → 일시정지, 위치 다시 찾는 중. SWB 올리면 재출발', flush=True)
+
+    def resume(self):
+        if not getattr(self, 'loc_ok', True):
+            if not getattr(self, 'wait_note', False):
+                print('[재출발 대기] 위치 확정 전 → 확정되면 바로 출발 (오래 걸리면 RViz 2D Pose Estimate)', flush=True)
+                self.wait_note = True
+            return
+        self.wait_note = False
+        self.clear_recovery()
+        self.paused = False
+        if hasattr(self, 'pub_resume'):
+            self.pub_resume.publish(Empty())          # localizer: 재위치 → 추적
+        print('[재출발] 조종기 모드 해제', flush=True)
 
     # ---------- 센서 ----------
     def on_go(self, _):
@@ -676,6 +753,8 @@ class Race(Node):
 
     def plan_step(self):
         t0 = time.perf_counter()
+        if getattr(self, 'paused', False):
+            return
         p = self.pose()
         if p is None or self.man is not None:
             return
@@ -906,7 +985,7 @@ class Race(Node):
             self.pub.publish(cmd)
             return
         self.loc_warned = False
-        if p is None or not self.go:
+        if p is None or not self.go or getattr(self, 'paused', False):
             self.pub.publish(cmd)
             return
         if self.t_go is None:

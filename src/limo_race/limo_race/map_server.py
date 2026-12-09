@@ -38,7 +38,7 @@ class MapServer(Node):
             msg += f', 궤적 {len(T)}점, 출발 pose=({T[-1, 0]:.2f}, {T[-1, 1]:.2f}, {T[-1, 2]:.2f})'
         else:                       # 빈 궤적이라도 발행(구독 노드가 기다리지 않게)
             self.pub_traj.publish(Path(header=g.header))
-            self.get_logger().warn(f'{tr} 없음 → 출발 pose 를 모름(localizer 는 -p init:=[x,y,yaw] 필요)')
+            self.get_logger().info(f'{tr} 없음 = 제공 지도(매핑 궤적 없음) → 출발 위치는 localizer 가 자동으로 찾음')
         print(msg, flush=True)
 
 

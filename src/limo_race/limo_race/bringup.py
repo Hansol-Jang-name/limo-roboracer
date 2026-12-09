@@ -7,6 +7,7 @@
   Enter   다음 단계: 1) 매핑 끝 → 지도 저장  /  READY 뒤 → 출발
   y Enter 저장 경고(루프 보정 없음)일 때 그 지도로 진행
   r Enter 재위치: 차를 출발 위치(매핑 끝 자세)에 놓고 누르면 위치추정을 그 자세로 다시 잡는다
+          (제공 지도처럼 매핑 궤적이 없으면: 지금 위치 반경 1 m 에서 자동으로 다시 찾음)
   Ctrl+C  (또는 q Enter) 언제든 정지 명령 후 전체 종료
 단계:
   1) 매핑(mapping.launch): 한 바퀴 돌고 출발점 근처(진행 방향 같게)에 세운 뒤 Enter → 지도 저장(루프 보정) → 매핑 종료
@@ -206,12 +207,15 @@ def send_go(n, pub):
     return True
 
 
-def relocalize(pub, base):
-    """매핑 끝 자세(= 출발 pose)로 /initialpose → localizer 재초기화."""
+def relocalize(pub, base, pub_reloc=None):
+    """매핑 끝 자세(= 출발 pose)로 /initialpose → localizer 재초기화. 궤적이 없으면(제공 지도) 자동 재탐색."""
     from geometry_msgs.msg import PoseWithCovarianceStamped
+    from std_msgs.msg import Empty
     tr = base + '_traj.csv'
     if not os.path.exists(tr):
-        say(f'재위치 실패: {tr} 없음')
+        if pub_reloc is not None:
+            pub_reloc.publish(Empty())
+            say('재위치: 지금 위치 반경 1 m 에서 다시 찾는 중 → [위치] 확정 뜨면 Enter(출발 전) / 주행 중이면 자동 복귀')
         return
     x, y, th = common.read_traj(tr)[-1][:3]
     m = PoseWithCovarianceStamped()
@@ -253,6 +257,7 @@ def main():
     n = rclpy.create_node('bringup')
     pub_go = n.create_publisher(Empty, '/race/go', 10)
     pub_init = n.create_publisher(PoseWithCovarianceStamped, '/initialpose', 10)
+    pub_reloc = n.create_publisher(Empty, '/race/relocalize', 10)
     arg = lambda *ks: [f'{k}:={a[k]}' for k in ks]                  # noqa: E731
     relay = start(['ros2', 'run', 'limo_race', 'viz_relay']) if yes('viz') else None
     procs = []
@@ -315,7 +320,11 @@ def main():
         rc = start(['ros2', 'launch', 'limo_race', 'race.launch.py', 'viz:=false']
                    + arg('robot', 'calib', 'map', 'vmax', 'sim', 'own_odom', 'lite', 'slow', 'global_only', 'learn'))
         procs = [rc]
-        say('주행 준비 중... READY 뜨면 Enter = 출발   (r Enter = 재위치, Ctrl+C = 정지)')
+        if os.path.exists(base + '_traj.csv'):
+            say('주행 준비 중... READY 뜨면 Enter = 출발   (r Enter = 재위치, Ctrl+C = 정지)')
+        else:
+            say('주행 준비 중... 로봇을 출발 위치에 주행 방향으로 놓기 → [위치] 확정 + READY 뜨면 Enter = 출발   '
+                '(조종기 SWB 가운데 = 일시정지, 위 = 재출발, Ctrl+C = 정지)')
         went = False
         while True:
             k = next_key(procs, ('', 'r'))
@@ -326,7 +335,7 @@ def main():
                 say('주행 프로그램이 종료됨')
                 return
             if k == 'r':
-                relocalize(pub_init, base)
+                relocalize(pub_init, base, pub_reloc)
             elif went:
                 say('주행 중: Ctrl+C = 정지, r Enter = 재위치')
             elif not READY.is_set():

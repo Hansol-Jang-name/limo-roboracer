@@ -195,10 +195,10 @@ class GlobalLoc:
         ok = b[0] >= OK_SCORE and b[0] - sec >= margin
         return dict(pose=(float(b[1]), float(b[2]), b[3]), score=b[0], second=sec, ok=ok, n=n)
 
-    def search_multi(self, scans, margin=OK_MARGIN_MULTI):
+    def search_multi(self, scans, margin=OK_MARGIN_MULTI, center=None, radius=None):
         """정지 상태 스캔 여러 장: 첫 장으로 후보를 찾고, 상위 후보의 점수를 모든 장에서 평균해 판정.
         대칭 트랙(반대편에 같은 모양)에서 1등-2등 차이가 0.03 정도로 작아도 장마다 잡음이 달라 평균이 안정적."""
-        R = self.search(scans[0])
+        R = self.search(scans[0], center=center, radius=radius)
         if R['pose'] is None or len(scans) < 2:
             return R
         cands = self.refined[:20]

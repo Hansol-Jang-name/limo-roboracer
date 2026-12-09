@@ -49,6 +49,7 @@ class Controller(RaceBase):
         self.create_subscription(Odometry, rd.PROF['topics']['odom'], self.on_odom, 10, callback_group=cg_ctrl)
         self.create_subscription(Empty, '/race/go', self.on_go, 10, callback_group=cg_ctrl)
         self.create_subscription(RacePlan, '/race/plan', self.on_plan, 5, callback_group=cg_plan)
+        self.setup_status(cg_ctrl, announce=True)          # SWB(E-stop) 일시정지·재출발, 재위치 요청
         self.create_subscription(Path, '/race/line_aligned', self.on_line, QoSProfile(
             depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL, reliability=ReliabilityPolicy.RELIABLE),
             callback_group=cg_ctrl)

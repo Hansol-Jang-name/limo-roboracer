@@ -27,7 +27,7 @@ from rclpy.qos import qos_profile_sensor_data
 from rclpy.time import Time
 from scipy.ndimage import distance_transform_edt
 from sensor_msgs.msg import LaserScan
-from std_msgs.msg import Empty
+from std_msgs.msg import Bool, Empty
 from tf2_ros import Buffer, TransformBroadcaster, TransformListener
 
 from global_loc import GlobalLoc
@@ -90,10 +90,17 @@ class Localizer(Node):
         self.sbuf = deque(maxlen=SEARCH_SCANS)
         self.s_busy = False
         self.s_res = None
+        self.s_gen = 0                  # 탐색 회차: 모드가 바뀌면 증가 → 이전 회차 결과(늦게 끝난 스레드)는 버림
         self.t_search = 0.0
         self.t_status = 0.0
         self.create_subscription(Empty, '/race/go', self.on_go, 10)
         self.create_subscription(Empty, '/race/relocalize', self.on_reloc, 10)
+        # 위치 확정 상태(주행 노드: 재위치 확정 전에는 SWB 를 올려도 기다림)
+        from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
+        self.pub_ok = self.create_publisher(Bool, '/race/loc_ok', QoSProfile(
+            depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL, reliability=ReliabilityPolicy.RELIABLE))
+        self.loc_ok = None
+        self.create_timer(0.5, self.send_ok)
         self.buf = Buffer()
         self.tfl = TransformListener(self.buf, self, spin_thread=False)
         self.tfb = TransformBroadcaster(self)
@@ -129,18 +136,31 @@ class Localizer(Node):
             print('[위치] 수동 지정(2D Pose Estimate) 사용 → 자동 찾기 멈춤', flush=True)
         self.found = True
 
+    def send_ok(self, force=False):
+        ok = bool(self.found)
+        if force or ok != self.loc_ok:
+            self.loc_ok = ok
+            self.pub_ok.publish(Bool(data=ok))
+
     def on_go(self, _):
         if self.mode != 'track':
             if not self.found:
                 print('[위치] 경고: 위치 확정 전에 출발 신호', flush=True)
             self.mode = 'track'
             self.reloc_center = None
+            self.s_gen += 1
+            self.s_res = None
 
     def on_reloc(self, _):
         """정지·재출발: 현재 추정 위치 반경 1 m 에서 다시 찾기(심판이 방향만 바꿔 놓음). 출발 신호로 추적 복귀"""
         self.mode = 'search'
+        self.found = False
+        self.send_ok()
         self.reloc_center = (float(self.est[0]), float(self.est[1]))
         self.sbuf.clear()
+        self.s_gen += 1
+        self.s_res = None
+        self.t_search = 0.0
         print(f'[위치] 재위치 시작: ({self.est[0]:.2f}, {self.est[1]:.2f}) 반경 {RELOC_RADIUS} m', flush=True)
 
     # ---------- 자동 위치 찾기 ----------
@@ -161,8 +181,9 @@ class Localizer(Node):
         if self.mode != 'search':
             return
         if self.s_res is not None:
-            self.apply_search(*self.s_res)
-            self.s_res = None
+            res, self.s_res = self.s_res, None
+            if res[0] == self.s_gen:            # 지금 회차 결과만(출발 직전에 돌던 탐색이 나중에 끝나도 무시)
+                self.apply_search(*res[1:])
         now = time.monotonic()
         if self.s_busy or now - self.t_search < SEARCH_PERIOD or len(self.sbuf) < 3:
             return
@@ -171,13 +192,14 @@ class Localizer(Node):
         scans = [p for _, p in self.sbuf]
         od = self.sbuf[-1][0]
         center = self.reloc_center
+        gen = self.s_gen
 
         def run():
             t0 = time.perf_counter()
             try:
                 self.gl.set_origin(self.lx[:2])
                 R = self.gl.search_multi(scans) if center is None else self.gl.search_multi(scans, center=center, radius=RELOC_RADIUS)
-                self.s_res = (R, od, time.perf_counter() - t0)
+                self.s_res = (gen, R, od, time.perf_counter() - t0)
             except Exception as e:      # 탐색 실패가 위치추정 전체를 멈추지 않게
                 print(f'[위치] 탐색 오류: {e}', flush=True)
             self.s_busy = False
@@ -189,8 +211,9 @@ class Localizer(Node):
         now = time.monotonic()
         x, y, th = R['pose']
         if R['ok']:
-            moved = (not self.found or math.hypot(x - self.est[0], y - self.est[1]) > 0.05
-                     or abs(math.atan2(math.sin(th - self.est[2]), math.cos(th - self.est[2]))) > math.radians(3))
+            # 정지 상태에서 탐색마다 앞뒤 2~5 cm 흔들림 → 0.15 m / 5° 넘게 다를 때만 다시 잡음(차를 옮긴 경우)
+            moved = (not self.found or math.hypot(x - self.est[0], y - self.est[1]) > 0.15
+                     or abs(math.atan2(math.sin(th - self.est[2]), math.cos(th - self.est[2]))) > math.radians(5))
             if moved:
                 self.p = np.column_stack([x + 0.03 * self.rng.standard_normal(N_PART), y + 0.03 * self.rng.standard_normal(N_PART),
                                           th + math.radians(1) * self.rng.standard_normal(N_PART)])
@@ -200,11 +223,12 @@ class Localizer(Node):
                 cy, sy = math.cos(yo), math.sin(yo)
                 self.m2o = (x - (cy * od[0] - sy * od[1]), y - (sy * od[0] + cy * od[1]), yo)
                 self.last_odom = np.array(od)
-            if moved or not self.found or now - self.t_status > 5.0:
+            if moved or not self.found or now - self.t_status > 15.0:
                 self.t_status = now
                 print(f'[위치] 확정 ({x:.2f}, {y:.2f}, {math.degrees(th):.0f}°) 점수 {R["score"]:.2f} / 2등 {R["second"]:.2f} '
                       f'({dt:.1f} s) → 엔터로 출발 가능', flush=True)
             self.found = True
+            self.send_ok()
         elif now - self.t_status > 3.0:
             self.t_status = now
             print(f'[위치] 애매: 1등 ({x:.2f}, {y:.2f}, {math.degrees(th):.0f}°) {R["score"]:.2f} / 2등 {R["second"]:.2f} '
@@ -338,7 +362,7 @@ class Localizer(Node):
             self.t_bad = None
 
     def publish(self, stamp):
-        if self.m2o is None or not self.found:
+        if self.m2o is None or not (self.found or self.reloc_center is not None):   # 첫 확정 전에는 TF 안 냄
             return
         x, y, th = self.m2o
         t = TransformStamped()

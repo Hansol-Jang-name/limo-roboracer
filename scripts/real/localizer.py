@@ -6,12 +6,17 @@
 - 움직임: TF odom→base_link 변화량(odom_tf.py 또는 로봇 EKF) + 잡음.
 - 관측: 스캔 빔(차체·무효 점 제외)을 고르게 N_BEAMS개 골라 지도 벽까지 거리로 우도 계산(점 수·각도 범위는 메시지 그대로).
 - 재초기화: RViz "2D Pose Estimate"(/initialpose) — 대회 규정상 initial guess 허용.
+- 자동 위치 찾기(--search, 제공 지도처럼 출발 pose 모를 때 기본): 출발 신호(/race/go) 전까지 정지 스캔 5장으로
+  1초마다 지도 전체(레이스라인이 있으면 그 근처·주행 방향 후보)를 탐색(global_loc.py) → 확정되면 그 자리로 재초기화.
+  차를 들어서 옮겨도 다시 찾는다. /race/go 후에는 보통 추적. /race/relocalize 받으면 현재 위치 반경 1 m 재탐색(정지·재출발용).
 - 출력: TF map→odom, /pf/pose(PoseWithCovarianceStamped), 상태 줄(점수 = 빔이 벽에 맞는 비율).
 """
 import argparse
 import math
 import os
+import threading
 import time
+from collections import deque
 
 import numpy as np
 import rclpy
@@ -22,8 +27,10 @@ from rclpy.qos import qos_profile_sensor_data
 from rclpy.time import Time
 from scipy.ndimage import distance_transform_edt
 from sensor_msgs.msg import LaserScan
+from std_msgs.msg import Empty
 from tf2_ros import Buffer, TransformBroadcaster, TransformListener
 
+from global_loc import GlobalLoc
 from robot_profile import add_args, load_profile, scan_valid
 from rt_common import yaw_of
 
@@ -36,6 +43,9 @@ A_TRANS, A_ROT = 0.03, 0.03     # 움직임 잡음: 이동량·회전량에 비�
                                  # 10 %면 U턴(원호 통로, 원 중심 회전 방향은 라이다로 구분 불가)에서 진행 방향으로 0.4 m·11° 흘러감(시뮬)
 A_FLOOR = (0.005, 0.005, 0.005)  # 매 갱신 최소 잡음 (m, m, rad)
 UPD_DIST, UPD_ANG = 0.03, math.radians(2)
+SEARCH_PERIOD = 1.0     # 자동 위치 찾기 주기(s)
+SEARCH_SCANS = 5        # 평균할 정지 스캔 수(최소 3)
+RELOC_RADIUS = 1.0      # 재위치(/race/relocalize): 현재 추정 반경(m)
 LOST_SCORE, LOST_SPREAD, LOST_SEC = 0.45, 0.25, 2.0   # 위치 불확실 경고: 점수 < 0.45 또는 퍼짐 > 0.25 m 가 2 s 이상
                                                       # (정상: 시뮬 점수 0.77~0.98·퍼짐 ≤ 0.08 m, 실차 12-02 사람 많은 열린 방 0.62~0.75)
 
@@ -63,13 +73,27 @@ def load_map(path):
 
 
 class Localizer(Node):
-    def __init__(self, prof, mp, init, sim):
+    def __init__(self, prof, mp, init, sim, search=False, line=None):
         super().__init__('localizer', parameter_overrides=[rclpy.parameter.Parameter('use_sim_time', value=sim)])
         self.prof = prof
         self.fm, self.fo, self.fb = 'map', prof['frames']['odom'], prof['frames']['base']
         self.dist, self.res, self.ox, self.oy, img = load_map(mp)
         self.H, self.W = self.dist.shape
         self.free_idx = np.argwhere(img > 250)            # 전역 재초기화용
+        # 자동 위치 찾기: mode = search(출발 전 반복 탐색) / hold(수동 지정) / track(주행 중 추적)
+        self.gl = GlobalLoc(self.dist, self.res, self.ox, self.oy, img > 250, img < 50)
+        if line is not None and len(line) > 10:
+            self.gl.line_cands(line)
+        self.mode = 'search' if search else 'track'
+        self.found = not search
+        self.reloc_center = None
+        self.sbuf = deque(maxlen=SEARCH_SCANS)
+        self.s_busy = False
+        self.s_res = None
+        self.t_search = 0.0
+        self.t_status = 0.0
+        self.create_subscription(Empty, '/race/go', self.on_go, 10)
+        self.create_subscription(Empty, '/race/relocalize', self.on_reloc, 10)
         self.buf = Buffer()
         self.tfl = TransformListener(self.buf, self, spin_thread=False)
         self.tfb = TransformBroadcaster(self)
@@ -100,6 +124,91 @@ class Localizer(Node):
         p = m.pose.pose
         self.reset(p.position.x, p.position.y, yaw_of(p.orientation), 0.15, math.radians(8))
         self.last_odom = None
+        if self.mode == 'search':
+            self.mode = 'hold'
+            print('[위치] 수동 지정(2D Pose Estimate) 사용 → 자동 찾기 멈춤', flush=True)
+        self.found = True
+
+    def on_go(self, _):
+        if self.mode != 'track':
+            if not self.found:
+                print('[위치] 경고: 위치 확정 전에 출발 신호', flush=True)
+            self.mode = 'track'
+            self.reloc_center = None
+
+    def on_reloc(self, _):
+        """정지·재출발: 현재 추정 위치 반경 1 m 에서 다시 찾기(심판이 방향만 바꿔 놓음). 출발 신호로 추적 복귀"""
+        self.mode = 'search'
+        self.reloc_center = (float(self.est[0]), float(self.est[1]))
+        self.sbuf.clear()
+        print(f'[위치] 재위치 시작: ({self.est[0]:.2f}, {self.est[1]:.2f}) 반경 {RELOC_RADIUS} m', flush=True)
+
+    # ---------- 자동 위치 찾기 ----------
+    def collect(self, m, od):
+        """탐색용 정지 스캔 모음(base 좌표 끝점). 차가 움직이면(들어서 옮김 포함) 모은 것 버림"""
+        a, r = scan_valid(m, self.prof)
+        if r.size < 10 or self.lx is None:
+            return
+        lx, ly, lt = self.lx
+        pts = np.stack([lx + r * np.cos(a + lt), ly + r * np.sin(a + lt)], 1)
+        if self.sbuf:
+            o0 = self.sbuf[0][0]
+            if math.hypot(od[0] - o0[0], od[1] - o0[1]) > 0.02 or abs(math.atan2(math.sin(od[2] - o0[2]), math.cos(od[2] - o0[2]))) > math.radians(2):
+                self.sbuf.clear()
+        self.sbuf.append((np.array(od), pts))
+
+    def maybe_search(self):
+        if self.mode != 'search':
+            return
+        if self.s_res is not None:
+            self.apply_search(*self.s_res)
+            self.s_res = None
+        now = time.monotonic()
+        if self.s_busy or now - self.t_search < SEARCH_PERIOD or len(self.sbuf) < 3:
+            return
+        self.t_search = now
+        self.s_busy = True
+        scans = [p for _, p in self.sbuf]
+        od = self.sbuf[-1][0]
+        center = self.reloc_center
+
+        def run():
+            t0 = time.perf_counter()
+            try:
+                self.gl.set_origin(self.lx[:2])
+                R = self.gl.search_multi(scans) if center is None else self.gl.search_multi(scans, center=center, radius=RELOC_RADIUS)
+                self.s_res = (R, od, time.perf_counter() - t0)
+            except Exception as e:      # 탐색 실패가 위치추정 전체를 멈추지 않게
+                print(f'[위치] 탐색 오류: {e}', flush=True)
+            self.s_busy = False
+        threading.Thread(target=run, daemon=True).start()
+
+    def apply_search(self, R, od, dt):
+        if self.mode != 'search' or R['pose'] is None:
+            return
+        now = time.monotonic()
+        x, y, th = R['pose']
+        if R['ok']:
+            moved = (not self.found or math.hypot(x - self.est[0], y - self.est[1]) > 0.05
+                     or abs(math.atan2(math.sin(th - self.est[2]), math.cos(th - self.est[2]))) > math.radians(3))
+            if moved:
+                self.p = np.column_stack([x + 0.03 * self.rng.standard_normal(N_PART), y + 0.03 * self.rng.standard_normal(N_PART),
+                                          th + math.radians(1) * self.rng.standard_normal(N_PART)])
+                self.w = np.full(N_PART, 1.0 / N_PART)
+                self.est = np.array([x, y, th])
+                yo = th - od[2]
+                cy, sy = math.cos(yo), math.sin(yo)
+                self.m2o = (x - (cy * od[0] - sy * od[1]), y - (sy * od[0] + cy * od[1]), yo)
+                self.last_odom = np.array(od)
+            if moved or not self.found or now - self.t_status > 5.0:
+                self.t_status = now
+                print(f'[위치] 확정 ({x:.2f}, {y:.2f}, {math.degrees(th):.0f}°) 점수 {R["score"]:.2f} / 2등 {R["second"]:.2f} '
+                      f'({dt:.1f} s) → 엔터로 출발 가능', flush=True)
+            self.found = True
+        elif now - self.t_status > 3.0:
+            self.t_status = now
+            print(f'[위치] 애매: 1등 ({x:.2f}, {y:.2f}, {math.degrees(th):.0f}°) {R["score"]:.2f} / 2등 {R["second"]:.2f} '
+                  f'→ 차를 조금 옮기거나 RViz 2D Pose Estimate', flush=True)
 
     # ---------- 필터 ----------
     def motion(self, d):
@@ -173,6 +282,8 @@ class Localizer(Node):
     def step(self, m, od):
         t0 = time.perf_counter()
         od = np.array(od)
+        if self.mode == 'search':
+            self.collect(m, od)
         if self.last_odom is None:
             self.last_odom = od
         lo = self.last_odom
@@ -227,7 +338,7 @@ class Localizer(Node):
             self.t_bad = None
 
     def publish(self, stamp):
-        if self.m2o is None:
+        if self.m2o is None or not self.found:
             return
         x, y, th = self.m2o
         t = TransformStamped()
@@ -252,6 +363,8 @@ def main():
     ap.add_argument('--map', required=True)
     ap.add_argument('--init', nargs=3, type=float, default=None, metavar=('X', 'Y', 'YAW'))
     ap.add_argument('--sim', action='store_true')
+    ap.add_argument('--search', action='store_true', help='출발 전 자동 위치 찾기(--init·_traj.csv 없으면 자동으로 켬)')
+    ap.add_argument('--line', default=None, help='위치 찾기 후보용 레이스라인 csv(기본 NAME_raceline.csv)')
     ap.add_argument('--a-trans', type=float, default=None, help='움직임 잡음 비율(이동)')
     ap.add_argument('--a-rot', type=float, default=None, help='움직임 잡음 비율(회전)')
     a = ap.parse_args()
@@ -260,16 +373,24 @@ def main():
     A_ROT = a.a_rot if a.a_rot is not None else A_ROT
     if a.init is None:
         tr = a.map[:-5] + '_traj.csv'
-        a.init = list(np.loadtxt(tr, delimiter=',', skiprows=1, ndmin=2)[-1]) if os.path.exists(tr) else [0, 0, 0]
+        if os.path.exists(tr):
+            a.init = list(np.loadtxt(tr, delimiter=',', skiprows=1, ndmin=2)[-1])
+        else:
+            a.init, a.search = [0, 0, 0], True
+    line = a.line or a.map[:-5] + '_raceline.csv'
+    line = np.loadtxt(line, delimiter=',', skiprows=1) if os.path.exists(line) else None
     rclpy.init()
-    n = Localizer(load_profile(a.robot, a.calib), a.map, a.init, a.sim)
+    n = Localizer(load_profile(a.robot, a.calib), a.map, a.init, a.sim, search=a.search, line=line)
+    if a.search:
+        print(f'[localizer] 자동 위치 찾기: 출발 신호 전까지 반복(후보 {"레이스라인 근처" if line is not None else "지도 전체"})', flush=True)
     print(f'[localizer] 지도 {a.map}, 초기 {tuple(round(v, 2) for v in a.init)}, 파티클 {N_PART}, 빔 {N_BEAMS}', flush=True)
     t_log = time.time()
     try:
         while rclpy.ok():
             rclpy.spin_once(n, timeout_sec=0.01)
             n.process()
-            if time.time() - t_log > 2.0:
+            n.maybe_search()
+            if time.time() - t_log > 2.0 and n.found and n.mode == 'track':
                 t_log = time.time()
                 sd = float(np.sqrt(np.average((n.p[:, 0] - n.est[0]) ** 2 + (n.p[:, 1] - n.est[1]) ** 2, weights=n.w)))
                 tp = 1000 * np.mean(n.t_proc[-20:]) if n.t_proc else 0

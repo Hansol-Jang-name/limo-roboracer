@@ -361,8 +361,9 @@ class Race(Node):
         tr = t.transform
         z = np.array([tr.translation.x, tr.translation.y, yaw_of(tr.rotation)])
         tn = self.now()
-        if self.m2o is None or np.hypot(*(z[:2] - self.m2o[:2])) > 0.5:
-            self.m2o = z
+        if (self.m2o is None or np.hypot(*(z[:2] - self.m2o[:2])) > 0.5
+                or abs(math.atan2(math.sin(z[2] - self.m2o[2]), math.cos(z[2] - self.m2o[2]))) > 0.3):
+            self.m2o = z                # 큰 변화(재위치·위치 후보 바뀜)는 평활하지 않고 바로
         else:
             tau = M2O_TAU if self.go else 0.3
             a = 1.0 - math.exp(-max(tn - self.t_m2o, 0.0) / tau)
@@ -409,6 +410,7 @@ class Race(Node):
         self.cmode = None
         if PROF is None:
             return
+        self.create_subscription(Empty, '/race/loc_jump', self.on_loc_jump, 10, callback_group=group)
         try:
             from limo_msgs.msg import LimoStatus
         except ImportError:
@@ -424,6 +426,10 @@ class Race(Node):
             self.create_subscription(Bool, '/race/loc_ok', self.on_loc_ok, QoSProfile(
                 depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL, reliability=ReliabilityPolicy.RELIABLE),
                 callback_group=group)
+
+    def on_loc_jump(self, _):
+        self.realign_req = True         # 계획 스레드가 처리
+        self.accept_line = True         # ROS2 controller: 출발 뒤라도 다시 맞춘 레이스라인(/race/line_aligned) 한 번 받음
 
     def on_loc_ok(self, m):
         self.loc_ok = bool(m.data)
@@ -759,6 +765,22 @@ class Race(Node):
         if p is None or self.man is not None:
             return
         x, y, yaw = p
+        if getattr(self, 'realign_req', False):
+            # localizer 가 여러 위치 후보 중 다른 곳을 1등으로 바꿈(모양이 같은 구간에서 출발 → 달리며 가려냄):
+            # 지도 기준 위치가 점프 → 레이스라인 위치·방향(달리는 방향 = 차 방향)을 다시 맞추고 지도 좌표 장애물 기억은 버림
+            self.realign_req = False
+            self.update_m2o()
+            p = self.pose()
+            if p is None:
+                return
+            x, y, yaw = p
+            self.clear_recovery()
+            self.obs = []
+            if ALIGN:
+                self.align_line(x, y, yaw, force=True)
+            else:
+                self.idx = None
+            print(f'[위치] 후보 바뀜 → 레이스라인 다시 맞춤 ({x:.2f}, {y:.2f})', flush=True)
         if not self.go and ALIGN:
             self.align_line(x, y, yaw)
         i0, o0 = self.project(x, y)

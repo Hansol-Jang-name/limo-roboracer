@@ -18,6 +18,8 @@ MIN_CLEAR = 0.12        # 차 중심이 벽에서 이 거리 이상인 칸만 �
 OK_SCORE = 0.45         # 확정 최소 점수
 OK_MARGIN = 0.06        # 1등 - 2등 최소 차이(스캔 1장)
 OK_MARGIN_MULTI = 0.02  # 스캔 여러 장 평균일 때
+HYP_MARGIN = 0.05       # 애매할 때 함께 추적할 후보: 1등 점수 - 0.05 이상
+HYP_MAX = 20            # 반원 U턴은 원호 위 어디든 같은 모양(연속) → 점 몇 개가 아니라 원호를 덮을 만큼
 W_FREE = 0.7            # 빈 공간 위반 감점: 빔이 지나간 길(25·50·75 %, 끝점 15 cm 앞)이 지도 빈칸이 아니면
                         # (끝점-가까운 벽 거리만 보면 빔이 벽을 뚫는 틀린 자세도 점수가 높음 → 방향 40° 틀린 자세가 1등)
 
@@ -193,7 +195,18 @@ class GlobalLoc:
                 self.sec_pose = r[1:]
                 break
         ok = b[0] >= OK_SCORE and b[0] - sec >= margin
-        return dict(pose=(float(b[1]), float(b[2]), b[3]), score=b[0], second=sec, ok=ok, n=n)
+        # 애매할 때: 점수가 1등과 거의 같은 '트랙 기준 서로 다른' 자세들(최대 HYP_MAX) → localizer 가 후보마다 파티클을
+        # 나눠 뿌리고 달리면서 가려낸다(모양이 같은 구간: 반원 U턴, 비슷한 헤어핀 입구가 늘어선 직선, 대칭 트랙)
+        hyps = [tuple(map(float, b[1:]))]
+        if not ok and b[0] >= OK_SCORE:
+            for r in refined[1:]:
+                if r[0] < b[0] - HYP_MARGIN:
+                    break
+                if all(math.hypot(r[1] - h[0], r[2] - h[1]) > 0.15 or abs(_wrap(r[3] - h[2])) > math.radians(8) for h in hyps):
+                    hyps.append(tuple(map(float, r[1:])))
+                    if len(hyps) >= HYP_MAX:
+                        break
+        return dict(pose=(float(b[1]), float(b[2]), b[3]), score=b[0], second=sec, ok=ok, n=n, hyps=hyps)
 
     def search_multi(self, scans, margin=OK_MARGIN_MULTI, center=None, radius=None):
         """정지 상태 스캔 여러 장: 첫 장으로 후보를 찾고, 상위 후보의 점수를 모든 장에서 평균해 판정.

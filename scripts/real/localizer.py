@@ -119,12 +119,19 @@ class Localizer(Node):
         self.t_proc = []
         self.t_bad = None               # 위치 불확실이 시작된 시각
         self.t_warn = 0.0
+        # 여러 후보 추적(모양이 같은 구간에서 애매): 파티클마다 후보 번호. 추정 = 가중치 합이 가장 큰 후보
+        self.lab = None
+        self.hyps = []
+        self.best_lab = None
+        self.n_one = 0
+        self.pub_jump = self.create_publisher(Empty, '/race/loc_jump', 10)
 
     def reset(self, x, y, th, sxy, sth):
         self.p = np.column_stack([x + sxy * self.rng.standard_normal(N_PART),
                                   y + sxy * self.rng.standard_normal(N_PART),
                                   th + sth * self.rng.standard_normal(N_PART)])
         self.w = np.full(N_PART, 1.0 / N_PART)
+        self.lab = None
         self.get_logger().info(f'초기화 ({x:.2f}, {y:.2f}, {math.degrees(th):.1f}°)')
 
     def on_init(self, m):
@@ -210,14 +217,19 @@ class Localizer(Node):
             return
         now = time.monotonic()
         x, y, th = R['pose']
+        hyps = R.get('hyps') or []
+        if not R['ok'] and len(hyps) >= 2:
+            self.apply_multi(hyps, R, od, dt, now)
+            return
         if R['ok']:
             # 정지 상태에서 탐색마다 앞뒤 2~5 cm 흔들림 → 0.15 m / 5° 넘게 다를 때만 다시 잡음(차를 옮긴 경우)
             moved = (not self.found or math.hypot(x - self.est[0], y - self.est[1]) > 0.15
                      or abs(math.atan2(math.sin(th - self.est[2]), math.cos(th - self.est[2]))) > math.radians(5))
-            if moved:
+            if moved or self.lab is not None:
                 self.p = np.column_stack([x + 0.03 * self.rng.standard_normal(N_PART), y + 0.03 * self.rng.standard_normal(N_PART),
                                           th + math.radians(1) * self.rng.standard_normal(N_PART)])
                 self.w = np.full(N_PART, 1.0 / N_PART)
+                self.lab = None
                 self.est = np.array([x, y, th])
                 yo = th - od[2]
                 cy, sy = math.cos(yo), math.sin(yo)
@@ -233,6 +245,77 @@ class Localizer(Node):
             self.t_status = now
             print(f'[위치] 애매: 1등 ({x:.2f}, {y:.2f}, {math.degrees(th):.0f}°) {R["score"]:.2f} / 2등 {R["second"]:.2f} '
                   f'→ 차를 조금 옮기거나 RViz 2D Pose Estimate', flush=True)
+
+    def apply_multi(self, hyps, R, od, dt, now):
+        """정지 스캔으로는 구분 안 되는 후보 여러 곳(모양이 같은 구간): 후보마다 파티클을 나눠 뿌리고 출발 가능.
+        달리다가 모양이 달라지는 곳에서 틀린 후보의 파티클이 사라지면 하나로 정리된다(estimate/prune).
+        추정 자세 = 가중치 합이 가장 큰 후보 → 주행 중 1등 후보가 바뀌면 /race/loc_jump(주행 노드가 레이스라인 다시 맞춤)"""
+        near = lambda h, g: (math.hypot(h[0] - g[0], h[1] - g[1]) < 0.15                    # noqa: E731
+                             and abs(math.atan2(math.sin(h[2] - g[2]), math.cos(h[2] - g[2]))) < math.radians(5))
+        # 정지 중 탐색마다 후보 목록이 조금씩 달라짐(원호 위 연속 후보) → 상위 3개가 기존 후보 근처면 그대로 둠
+        same = self.lab is not None and all(any(near(h, g) for g in self.hyps) for h in hyps[:3])
+        if not same:
+            k = len(hyps)
+            lab = np.arange(N_PART) % k
+            H = np.array(hyps)[lab]
+            # 후보 사이(원호 위 연속 후보 간격 ~0.15~0.3 m)도 덮도록 조금 넓게
+            self.p = np.column_stack([H[:, 0] + 0.07 * self.rng.standard_normal(N_PART), H[:, 1] + 0.07 * self.rng.standard_normal(N_PART),
+                                      H[:, 2] + math.radians(4) * self.rng.standard_normal(N_PART)])
+            self.w = np.full(N_PART, 1.0 / N_PART)
+            self.lab = lab
+            self.hyps = [tuple(h) for h in hyps]
+            self.best_lab = 0
+            self.n_one = 0
+            x, y, th = hyps[0]
+            self.est = np.array([x, y, th])
+            yo = th - od[2]
+            cy, sy = math.cos(yo), math.sin(yo)
+            self.m2o = (x - (cy * od[0] - sy * od[1]), y - (sy * od[0] + cy * od[1]), yo)
+            self.last_odom = np.array(od)
+        if not same or not self.found or now - self.t_status > 15.0:
+            self.t_status = now
+            print(f'[위치] 후보 {len(hyps)}곳(모양이 같은 구간, 점수 {R["score"]:.2f} / {R["second"]:.2f}): '
+                  + ', '.join(f'({h[0]:.1f}, {h[1]:.1f}, {math.degrees(h[2]):.0f}°)' for h in hyps[:4]) + (' …' if len(hyps) > 4 else '')
+                  + f' ({dt:.1f} s) → 엔터로 출발 가능(달리면서 가려냄)', flush=True)
+        self.found = True
+        self.send_ok()
+
+    def prune(self):
+        """여러 후보 추적 중: 추정 = 가중치 합이 가장 큰 후보의 파티클.
+        추정이 0.4 m / 20° 넘게 튀면(멀리 떨어진 후보로 바뀜) /race/loc_jump. 이웃 후보(원호 위 0.15~0.3 m)로 옮겨 가는 건 그냥 둠.
+        추정 주변(0.5 m, 20°)에 가중치 99.5 % 가 5번 연속 모이면 나머지를 버리고 하나로 확정"""
+        if self.lab is None:
+            return None
+        k = len(self.hyps)
+        ws = np.bincount(self.lab, weights=self.w, minlength=k)
+        b = int(np.argmax(ws))
+        m = self.lab == b
+        e = self.estimate(m)
+        if self.best_lab is not None and self.mode == 'track':
+            o = self.est
+            if (math.hypot(e[0] - o[0], e[1] - o[1]) > 0.4
+                    or abs(math.atan2(math.sin(e[2] - o[2]), math.cos(e[2] - o[2]))) > math.radians(20)):
+                print(f'[위치] 후보 바뀜: ({o[0]:.2f}, {o[1]:.2f}) → ({e[0]:.2f}, {e[1]:.2f}) (가중치 {ws[b]:.2f}) → 레이스라인 다시 맞춤', flush=True)
+                self.pub_jump.publish(Empty())
+        self.best_lab = b
+        near = ((np.hypot(self.p[:, 0] - e[0], self.p[:, 1] - e[1]) < 0.5)
+                & (np.abs(wrap(self.p[:, 2] - e[2])) < math.radians(20)))
+        if self.w[near].sum() > 0.995:
+            self.n_one += 1
+        else:
+            self.n_one = 0
+        if self.mode == 'track' and self.n_one >= 5:
+            keep = near
+            self.p, self.w = self.p[keep], self.w[keep] / self.w[keep].sum()
+            idx = self.rng.choice(len(self.p), N_PART, p=self.w)        # 파티클 수 복원
+            self.p = self.p[idx]
+            self.w = np.full(N_PART, 1.0 / N_PART)
+            self.lab = None
+            self.hyps = []
+            e = self.estimate()
+            print(f'[위치] 후보 정리 → ({e[0]:.2f}, {e[1]:.2f}, {math.degrees(e[2]):.0f}°) 하나로 확정', flush=True)
+            return None
+        return m
 
     # ---------- 필터 ----------
     def motion(self, d):
@@ -265,13 +348,18 @@ class Localizer(Node):
     def resample(self):
         n = N_PART
         pos = (self.rng.random() + np.arange(n)) / n
-        idx = np.searchsorted(np.cumsum(self.w), pos)
-        self.p = self.p[np.minimum(idx, n - 1)]
+        idx = np.minimum(np.searchsorted(np.cumsum(self.w), pos), n - 1)
+        self.p = self.p[idx]
+        if self.lab is not None:
+            self.lab = self.lab[idx]
         self.w = np.full(n, 1.0 / n)
 
-    def estimate(self):
-        x, y = np.average(self.p[:, 0], weights=self.w), np.average(self.p[:, 1], weights=self.w)
-        th = math.atan2(np.average(np.sin(self.p[:, 2]), weights=self.w), np.average(np.cos(self.p[:, 2]), weights=self.w))
+    def estimate(self, m=None):
+        p, w = (self.p, self.w) if m is None else (self.p[m], self.w[m])
+        if w.sum() <= 0:
+            p, w = self.p, self.w
+        x, y = np.average(p[:, 0], weights=w), np.average(p[:, 1], weights=w)
+        th = math.atan2(np.average(np.sin(p[:, 2]), weights=w), np.average(np.cos(p[:, 2]), weights=w))
         return np.array([x, y, th])
 
     # ---------- 스캔 처리 ----------
@@ -331,7 +419,8 @@ class Localizer(Node):
                     self.resample()
             self.last_odom = od
             self.nupd += 1
-            self.est = self.estimate()
+            self.cur_mask = self.prune()
+            self.est = self.estimate(self.cur_mask)
             self.t_proc.append(time.perf_counter() - t0)
             self.check_lost()
             # map→odom = est ∘ odom⁻¹
@@ -343,7 +432,11 @@ class Localizer(Node):
 
     def spread(self):
         e = self.est
-        return float(np.sqrt(np.average((self.p[:, 0] - e[0]) ** 2 + (self.p[:, 1] - e[1]) ** 2, weights=self.w)))
+        m = getattr(self, 'cur_mask', None)
+        p, w = (self.p, self.w) if m is None else (self.p[m], self.w[m])
+        if w.sum() <= 0:
+            p, w = self.p, self.w
+        return float(np.sqrt(np.average((p[:, 0] - e[0]) ** 2 + (p[:, 1] - e[1]) ** 2, weights=w)))
 
     def check_lost(self):
         """경고만 한다(주행은 그대로): 손으로 옮김·충돌·큰 미끄러짐 뒤 위치가 틀어졌을 가능성."""
@@ -376,9 +469,11 @@ class Localizer(Node):
         e = self.est
         p.pose.pose.position.x, p.pose.pose.position.y = float(e[0]), float(e[1])
         p.pose.pose.orientation.z, p.pose.pose.orientation.w = math.sin(e[2] / 2), math.cos(e[2] / 2)
-        cov = np.cov(self.p[:, :2].T, aweights=self.w)
+        m = getattr(self, 'cur_mask', None)
+        P, Wt = (self.p, self.w) if m is None or self.w[m].sum() <= 0 else (self.p[m], self.w[m])
+        cov = np.cov(P[:, :2].T, aweights=Wt)
         p.pose.covariance[0], p.pose.covariance[1], p.pose.covariance[6], p.pose.covariance[7] = cov[0, 0], cov[0, 1], cov[1, 0], cov[1, 1]
-        p.pose.covariance[35] = float(np.average(wrap(self.p[:, 2] - e[2]) ** 2, weights=self.w))
+        p.pose.covariance[35] = float(np.average(wrap(P[:, 2] - e[2]) ** 2, weights=Wt))
         self.pub.publish(p)
 
 

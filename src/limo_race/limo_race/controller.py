@@ -73,8 +73,9 @@ class Controller(RaceBase):
 
     def on_line(self, m):
         """local_planner 가 출발 전 차 위치·방향에 맞춘 레이스라인(같은 점 → 같은 인덱스)"""
-        if self.t_go is not None or len(m.poses) < 4:
+        if len(m.poses) < 4 or (self.t_go is not None and not getattr(self, 'accept_line', False)):
             return
+        self.accept_line = False
         self.set_line(common.path_array(m))
         self.idx = None
         self.last_idx_for_lap = None

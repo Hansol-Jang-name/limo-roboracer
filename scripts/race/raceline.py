@@ -615,27 +615,35 @@ def make(yml, x0=0.0, y0=0.0, yaw0=0.0, clear=0.30, kmax=1.25, out=None, verbose
                 except RuntimeError:
                     continue
                 Lp = float(np.sum(np.hypot(*np.diff(np.vstack([Pc, Pc[:1]]), axis=0).T)))
-                found.append((Lp, cx, cy, cyaw))
+                rr, cc = m.rc(Pc)
+                hw = float(np.median(m.dist[np.clip(np.round(rr).astype(int), 0, m.H - 1),
+                                            np.clip(np.round(cc).astype(int), 0, m.W - 1)]))
+                found.append((Lp, cx, cy, cyaw, hw))
                 break
             if len(found) >= 5:
                 break
         if not found:
             raise RuntimeError('루프 추출 실패(자동 출발선 후보 없음)')
-        # 같은 고리(길이 4 % 이내)끼리 묶어 가장 많이 나온 고리 = 트랙. 동수면 짧은 쪽
-        # (덕트 바깥 바닥이 지도에 빈칸으로 넓게 있으면 트랙 밖 고리가 섞일 수 있음 → 경고, png 로 확인)
+        # 같은 고리(길이 4 % 이내)끼리 묶고, 통로가 가장 좁은 고리 = 트랙(양쪽 덕트가 가까움).
+        # 덕트 바깥 바닥이 지도에 빈칸이면 덕트–방 벽 사이 바깥 고리가 생기는데, 그쪽은 통로가 넓다
+        # (다수결이면 단순 트랙에서 바깥 고리가 더 많이 나와 이김). 폭이 0.05 m 안으로 같으면 많이 나온 쪽, 그다음 짧은 쪽.
         groups = []
         for f in sorted(found):
             if groups and f[0] <= groups[-1][0][0] * 1.04:
                 groups[-1].append(f)
             else:
                 groups.append([f])
-        g = max(groups, key=lambda g: (len(g), -g[0][0]))
-        _, x0, y0, yaw0 = g[0]
+        gw = [float(np.median([f[4] for f in g])) for g in groups]
+        k = min(range(len(groups)), key=lambda i: (round(gw[i] / 0.05), -len(groups[i]), groups[i][0][0]))
+        g = groups[k]
+        _, x0, y0, yaw0, _ = g[0]
         if verbose:
             print(f'  자동 출발선: ({x0:.2f}, {y0:.2f}, {yaw0:.2f}), 후보 루프 길이 '
                   + ', '.join(f'{f[0]:.1f}' for f in found))
             if len(groups) > 1:
-                print('  경고: 길이가 다른 고리가 여러 개(트랙 밖 통로 가능) → _raceline.png 로 확인')
+                print('  고리 여러 개(트랙 밖 통로 가능): '
+                      + ', '.join(f'{gr[0][0]:.1f} m 통로 반폭 {w:.2f}' + (' ← 선택' if i == k else '')
+                                  for i, (gr, w) in enumerate(zip(groups, gw))) + ' → _raceline.png 로 확인')
     for nc, (cx, cy, cyaw) in enumerate(start_candidates(m, x0, y0, yaw0, T3)):
         if nc > 60:
             break

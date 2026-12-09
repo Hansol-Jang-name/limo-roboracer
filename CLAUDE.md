@@ -583,3 +583,34 @@ Jetson Nano 계획 시간, LIMO1 실제 라이다 사양(공개 저장소 값과
 - 최종 회귀(dev-run, 다른 로봇): run.sh 전체 흐름 48.2/47.5/47.3 s 무접촉, 장애물(박스+가는 기둥) 49.1/48.5/48.3 s 박스 여유 0.184(범퍼 포함) 무접촉·탈출 0.
 - 시험 도구: `.sim_tmp/run_test.sh TAG RUNSEC`(run.sh 전체 흐름, SKIP=1, SIMENV, WORLD), `run_test2.sh`(r 재위치 + 납치 경고), `learn_cmp.sh`(LS, SIMENV, M), r2_full.sh SIMENV 지원.
 - 이미지 크기: 받기 347 MB(압축) → 로봇에서 1.48 GB 로 풀어 씀. USB tar(docker save)도 347 MB 압축 → load 도 풀기 시간은 같다(받기만 절약). 다음 실습에서 시간 측정.
+
+## 2026-12-09 기말 최종 공지 → 제공 지도 방식 (exam 브랜치, dev-run 에서 분기)
+- 공지 요점: 12/16 13~14시 조교 점검, 경기 = LIMO PRO 본체 화면 + 무선 키보드·마우스만, **Wi-Fi 끔(외부 연산·AI·원격 금지)**,
+  **지도(pgm/yaml) 제공·매핑 없음(전날 공유)**, 상대가 출발 위치 결정, 키보드 출발 필수, E-stop = 조종기(SWB),
+  5랩 먼저 또는 2회 추월 승, 장애물 2개(학생 1 + 심판 1), 충돌·후방추돌 페널티(1랩 추가), 5초 넘게 갇히면 E-stop 허용, 재시작 시 initial guess 허용.
+  트랙은 덕트로 막힌 형태, 폭 약 1.2 m(사용자). 차는 주행 방향으로 놓는다 → 출발 = 놓인 방향.
+- **경로는 LIMO 안에서 생성**(노트북에서 만든 경로 = "외부 기기 생성 경로" 위험). 노트북은 전날 같은 코드로 결과 미리보기만.
+- 시험 명령: `~/Documents/race given 지도.yaml` → 지도를 maps/real/이름 으로 복사(궤적·레이스라인 지움) → LIMO 에서 레이스라인 →
+  자동 위치 찾기 → `[위치] 확정` + READY → Enter 출발. SWB 가운데 = 일시정지·재위치, 위 = 재출발(엔터 없음). 절차서 `docs/practice_exam.md`.
+- A. raceline.py: 출발 pose·궤적 없으면 자동 출발선(트랙 능선 점마다 24방향 중 가장 짧게 양쪽 벽에 닿는 수직선), 후보 루프 5개 중
+  가장 많이 나온 고리(트랙 밖 통로 섞이면 경고 — 정답 지도는 덕트 바깥 바닥까지 빈칸이라 63.7 m 바깥 고리가 섞였음).
+  주행 노드: 출발 전 계획 스레드가 레이스라인 0번 = 차에서 가장 가까운 점, 진행 방향 = 차 방향(반대면 뒤집음), ROS2 는 /race/line_aligned 로 controller 에 전달.
+  막힌 덕트 트랙은 출발 위치 무관하게 같은 선(45.9/47.4 m), 열린 방(t1125b·track1)은 궤적 없이 불안정(8곳 중 1곳 실패, 곡률 초과) → 연습 때만 궤적 레이스라인 사용.
+- B. `scripts/real/global_loc.py` + localizer 탐색 모드(--init·_traj.csv 없으면 자동): 출발 신호 전까지 정지 스캔 5장으로 1초마다 탐색.
+  후보 = 레이스라인 옆 ±0.5 m·접선 ±30°(정/역) → 거친 점수(σ 0.15, 0.1 m·4°) 상위 50 → 2단계 정밀화(빔 120) → 5장 평균,
+  빔 경로 빈칸 검사(벽 뚫는 자세 감점), 벽 표면 기준 거리장(덕트를 꽉 찬 원통으로 그린 지도에서 틀린 자세 1등 하던 문제).
+  판정: 1등 ≥0.45, 트랙 기준 1.5 m 넘게 다른 곳·방향 30° 이상 2등과 차 ≥0.02. 원호 통로 원중심 회전·직선 앞뒤 0.3~0.6 m 는 라이다로 구분 불가지만 트랙 기준 같은 자세라 허용.
+  시뮬 덕트 트랙은 점대칭이라 반대편(23.5 m)이 0.03 차 2등 → 스캔 1장은 애매, 5장 평균으로 해결.
+  오프라인(가짜 스캔, 잡점 10 %) 두 지도 80회 잘못 확정 0. 코어 1개 1.3 s(Jetson 추정 3~4 s). 후보 20 이면 잘못 확정 생김 → 50 유지.
+  정지 중 흔들림 무시(0.15 m/5° 넘게 바뀔 때만 재초기화), 탐색 회차 번호로 늦게 끝난 결과 무시(출발 직전 결과가 재위치 때 적용되던 버그).
+- E. 주행 노드: /limo_status control_mode ∈ MANUAL_MODES(3, 11-18·12-02 실측 가정) = 일시정지 → 막힘·탈출·가상 장애물 지우고 /race/relocalize
+  (localizer 반경 1 m 전방향 재탐색), SWB 올리면 재출발. /race/loc_ok(localizer) 가 False 면 확정까지 대기. control_mode 바뀔 때마다 `[상태]` 로그.
+  **실차에서 SWB 가운데 값이 3인지 반드시 확인**(다르면 race_driver.py MANUAL_MODES 수정).
+- D. run.sh: `given 지도.yaml`(지도 옆 이름_raceline.csv 있으면 사용 = 연습용), `export 이름`(매핑 지도 → maps/given/이름g.* 궤적 빼고).
+- 시뮬 결과(덕트 트랙, Pro, 자체 odom, 모두 무접촉·탈출 0): 출발 2곳 × 정/역 46.8~47.8 s, 자동 찾기 2 s, 순간이동(들어 옮김) 뒤 4 s 재확정,
+  SWB 정지 → 방향 40° 돌려 놓기 → 1.2~1.3 s 재확정 → 재출발(python3·ROS2 둘 다), run.sh given(0.05 m 정답 지도, 역방향) 명령~READY 6 s 47.0/46.3 s,
+  export → given 0.9 s 확정 48.1/47.7 s.
+- 시험 도구: `.sim_tmp/align_test.sh`, `gl_test.sh`(순간이동 = `gz model -m limo -x -y -Y`), `estop_test.sh`·`e2_test.sh`(status_pub.py 가짜 SWB, gt_pose.py),
+  `d_test.sh TAG RUNSEC "x y yaw" GIVEN_YAML`, `gl/offline.py MAP N --line --prior`(NS=5 장 평균), `notraj/to05.py`(0.05 m trinary 변환), `given/exam_gt.yaml`.
+- 셋업: `bash /media/wego/MINGYU/go.sh exam` (go.sh·이미지 v2 변경 없음 → USB 갱신 불필요). 로봇에서 받기 전 저장소 public 필요(평소 private).
+- 조교 질문 목록(미확인): 지도 받는 시점·방법·해상도·도구, 출발 위치(정해진 칸 여부), 첫 출발 전 initial guess 허용, 경기 전 프로그램 미리 실행 허용.

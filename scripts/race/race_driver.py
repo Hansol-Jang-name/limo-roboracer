@@ -98,6 +98,7 @@ OBS_RANGE = 5.5
 WALL_TOL = 0.22         # 정적맵 벽에서 이 이상 떨어진 스캔점 = 장애물
 OBS_MEM = 3.0
 LEARN = True            # 실차: 주행 중 조향 자동 보정(robot_profile.SteerLearner), --no-learn 으로 끔
+ALIGN = True            # 출발 전 레이스라인을 차 위치·방향에 맞춤(출발 위치 아무 곳), --no-align 으로 끔
 LOC_HALF = 6.0          # 로컬 장애물 격자 반경(m)
 USE_BLOB_PTS = False    # 지도 박스 셀을 장애물 점으로 추가(래스터 오차로 틈이 좁아져 기본 비활성, 회피는 라이다)
 M2O_TAU = 2.0           # map->odom 평활 시정수(s)
@@ -176,6 +177,7 @@ class Race(Node):
         super().__init__('race_driver', parameter_overrides=[
             rclpy.parameter.Parameter('use_sim_time', value=a.sim_time)])
         self.a = a
+        self.line_lock = threading.Lock()
         # 지도의 독립 장애물(박스)은 벽이 아니라 '장애물 점'으로 취급: 정밀거리/장애물 여유 적용
         self.m = GridMap(a.map, np.loadtxt(a.traj, delimiter=',', skiprows=1)[:, :2] if a.traj else None,
                          drop_blobs=True, unknown_free=True)
@@ -184,19 +186,7 @@ class Race(Node):
         self.blob_pts = self.m.xy(rr, cc) if len(rr) else np.zeros((0, 2))
         if len(self.blob_pts):
             self.get_logger().info(f'지도 장애물 셀 {len(self.blob_pts)}개(장애물로 처리)')
-        R = np.loadtxt(a.line, delimiter=',', skiprows=1)
-        Q = np.vstack([R, R[:1]])
-        s = np.concatenate([[0], np.cumsum(np.hypot(*np.diff(Q, axis=0).T))])
-        self.L = s[-1]
-        self.cs = CubicSpline(s, Q, bc_type='periodic')
-        self.ds = 0.05
-        self.s = np.arange(0, self.L, self.ds)
-        self.R = self.cs(self.s)
-        d1 = self.cs(self.s, 1)
-        self.T = d1 / np.hypot(d1[:, 0], d1[:, 1])[:, None]
-        self.N = np.stack([-self.T[:, 1], self.T[:, 0]], 1)
-        self.kap = curvature(self.R)
-        self.n = len(self.s)
+        self.set_line(np.loadtxt(a.line, delimiter=',', skiprows=1))
         self.get_logger().info(f'레이스라인 {self.L:.2f}m, 최대곡률 {np.abs(self.kap).max():.2f}')
 
         if a.odom:
@@ -265,6 +255,60 @@ class Race(Node):
         # (먼저 시작하면 초기화 도중 도착한 스캔이 on_scan 에서 AttributeError -> TF 스레드 종료)
         self.tfb = tf2_ros.Buffer()
         self.tfl = tf2_ros.TransformListener(self.tfb, self, spin_thread=True)   # TF 는 전용 스레드
+
+    # ---------- 레이스라인 ----------
+    def set_line(self, R):
+        """레이스라인 점(N×2) → 주기 스플라인, 0.05 m 간격. R0 = 원본 점(출발 정렬은 항상 원본에서)"""
+        if not hasattr(self, 'R0'):
+            self.R0 = np.asarray(R, float)
+        Q = np.vstack([R, R[:1]])
+        s = np.concatenate([[0], np.cumsum(np.hypot(*np.diff(Q, axis=0).T))])
+        self.L = s[-1]
+        self.cs = CubicSpline(s, Q, bc_type='periodic')
+        self.ds = 0.05
+        self.s = np.arange(0, self.L, self.ds)
+        self.R = self.cs(self.s)
+        d1 = self.cs(self.s, 1)
+        self.T = d1 / np.hypot(d1[:, 0], d1[:, 1])[:, None]
+        self.N = np.stack([-self.T[:, 1], self.T[:, 0]], 1)
+        self.kap = curvature(self.R)
+        self.n = len(self.s)
+
+    def align_line(self, x, y, yaw, force=False):
+        """출발 전: 레이스라인 0번 = 차에서 가장 가까운 점, 진행 방향 = 차가 바라보는 방향(반대면 뒤집음).
+        출발 위치는 상대가 정하고 차는 주행 방향으로 놓인다 → 엔터 순간 바로 그 자리에서 출발.
+        계획 스레드에서 출발 전에만 호출(차가 0.1 m / 10° 이상 움직였을 때만 다시 맞춤)."""
+        la = getattr(self, 'aligned_at', None)
+        if not force and la is not None and math.hypot(x - la[0], y - la[1]) < 0.1 \
+                and abs(math.atan2(math.sin(yaw - la[2]), math.cos(yaw - la[2]))) < math.radians(10):
+            return False
+        R = self.R0
+        i = int(np.argmin(np.hypot(R[:, 0] - x, R[:, 1] - y)))
+        t = R[(i + 1) % len(R)] - R[i - 1]
+        rev = abs(math.atan2(math.sin(yaw - math.atan2(t[1], t[0])), math.cos(yaw - math.atan2(t[1], t[0])))) > math.pi / 2
+        if rev:
+            R = R[::-1]
+            i = len(R) - 1 - i
+        R = np.roll(R, -i, 0)
+        with self.line_lock:
+            self.set_line(R)
+            self.idx = None
+            self.plan = None
+            self.prev_o = None
+            self.sides = []
+            self.last_idx_for_lap = None
+            if hasattr(self, 'rkdt'):
+                del self.rkdt
+            self.aligned_at = (x, y, yaw)
+        if la is None or rev != getattr(self, 'aligned_rev', False):
+            print(f'레이스라인 출발 정렬: ({x:.2f}, {y:.2f}) {"역방향(뒤집음)" if rev else "정방향"}', flush=True)
+        self.aligned_rev = rev
+        self.on_line_aligned(R)
+        return True
+
+    def on_line_aligned(self, R):
+        if hasattr(self, 'pub_line'):
+            self.pub_line.publish(self.to_path(self.R[::4]))
 
     # ---------- 유틸 ----------
     @staticmethod
@@ -636,6 +680,8 @@ class Race(Node):
         if p is None or self.man is not None:
             return
         x, y, yaw = p
+        if not self.go and ALIGN:
+            self.align_line(x, y, yaw)
         i0, o0 = self.project(x, y)
         self.idx = i0
         if self.a.global_only:
@@ -864,6 +910,8 @@ class Race(Node):
             self.pub.publish(cmd)
             return
         if self.t_go is None:
+            with self.line_lock:        # 계획 스레드의 출발 정렬이 끝날 때까지
+                pass
             self.t_go = tnow
             self.lap_t0 = tnow
             self.get_logger().info('출발!')
@@ -1202,6 +1250,7 @@ def main():
     ap.add_argument('--lite', action='store_true', help='계산 줄이기(Jetson Nano): 정거장 12개, 횡후보 0.12 m, 능선 3')
     ap.add_argument('--no-lite', action='store_true', help='실차 프로파일이 lite 를 기본으로 켜도(planner.lite) 끈다')
     ap.add_argument('--no-learn', action='store_true', help='실차: 주행 중 조향 자동 보정 끄기(보정 파일 값 고정)')
+    ap.add_argument('--no-align', action='store_true', help='출발 전 레이스라인을 차 위치·방향에 맞추지 않음')
     ap.add_argument('--global-only', action='store_true',
                     help='local planner 끔: 레이스라인만 추종(장애물 회피 없음, Q1 장애물 없는 맵 전용)')
     a = ap.parse_args()
@@ -1214,8 +1263,9 @@ def main():
         a.traj = stem + '_traj.csv'
     a.odom = a.init is None
     a.sim_time = True
-    global PROF, WB, REAR, K_MAX, TRACK_RATIO, V_MAX, M2O_TAU, LEARN
+    global PROF, WB, REAR, K_MAX, TRACK_RATIO, V_MAX, M2O_TAU, LEARN, ALIGN
     LEARN = not a.no_learn
+    ALIGN = not a.no_align
     if a.vmax is not None:
         V_MAX = a.vmax
     if a.robot:

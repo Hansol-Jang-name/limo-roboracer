@@ -17,7 +17,7 @@ from limo_race_msgs.msg import ControlEvent, RacePlan
 from nav_msgs.msg import Odometry, Path
 from rclpy.callback_groups import MutuallyExclusiveCallbackGroup
 from rclpy.executors import MultiThreadedExecutor
-from rclpy.qos import qos_profile_sensor_data
+from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy, qos_profile_sensor_data
 from scipy import ndimage
 from sensor_msgs.msg import LaserScan
 from std_msgs.msg import Empty
@@ -57,6 +57,9 @@ class LocalPlanner(RaceBase):
         self.pub = _StopPub(self)
         self.pub_plan = self.create_publisher(RacePlan, '/race/plan', 5)
         self.pub_path = self.create_publisher(Path, '/race/local_path', 1)
+        # 출발 전 차 위치·방향에 맞춘 레이스라인 → controller(랩·이탈 판정이 같은 인덱스를 쓰게)
+        self.pub_aligned = self.create_publisher(Path, '/race/line_aligned', QoSProfile(
+            depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL, reliability=ReliabilityPolicy.RELIABLE))
         T = rd.PROF['topics']
         self.create_subscription(LaserScan, T['scan'], self.on_scan, qos_profile_sensor_data, callback_group=cg_sens)
         self.create_subscription(Odometry, T['odom'], self.on_odom, 10, callback_group=cg_ctrl)
@@ -81,6 +84,9 @@ class LocalPlanner(RaceBase):
         self.create_timer(0.1, self.on_update_m2o, callback_group=cg_ctrl)
         self.tfb = tf2_ros.Buffer()
         self.tfl = tf2_ros.TransformListener(self.tfb, self, spin_thread=True)
+
+    def on_line_aligned(self, R):
+        self.pub_aligned.publish(self.to_path(R))
 
     def on_update_m2o(self):
         self.update_m2o()

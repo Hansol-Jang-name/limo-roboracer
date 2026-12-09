@@ -4,15 +4,12 @@ import os
 import shutil
 from types import SimpleNamespace
 
-import numpy as np
 from nav_msgs.msg import OccupancyGrid, Path
 from rclpy.node import Node
-from scipy.interpolate import CubicSpline
 
 from limo_race import common
 
 import race_driver as rd  # noqa: E402
-from raceline import curvature  # noqa: E402
 
 
 class RaceBase(rd.Race):
@@ -30,21 +27,9 @@ class RaceBase(rd.Race):
         self.idx = None
         self.stat = {}
         self.t_log = 0.0
+        self.line_lock = __import__('threading').Lock()
 
-    def set_line(self, R):
-        """레이스라인 점(N×2) → 주기 스플라인, 0.05 m 간격 (race_driver.Race.__init__ 과 같다)."""
-        Q = np.vstack([R, R[:1]])
-        s = np.concatenate([[0], np.cumsum(np.hypot(*np.diff(Q, axis=0).T))])
-        self.L = s[-1]
-        self.cs = CubicSpline(s, Q, bc_type='periodic')
-        self.ds = 0.05
-        self.s = np.arange(0, self.L, self.ds)
-        self.R = self.cs(self.s)
-        d1 = self.cs(self.s, 1)
-        self.T = d1 / np.hypot(d1[:, 0], d1[:, 1])[:, None]
-        self.N = np.stack([-self.T[:, 1], self.T[:, 0]], 1)
-        self.kap = curvature(self.R)
-        self.n = len(self.s)
+    # set_line / align_line 은 race_driver.Race 것을 그대로 쓴다(출발 전 정렬: local_planner 가 하고 controller 로 전달)
 
 
 def wait_map_line(tag, need_map=True):

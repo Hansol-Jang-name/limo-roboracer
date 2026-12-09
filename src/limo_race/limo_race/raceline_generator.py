@@ -52,10 +52,11 @@ def main():
             x0, y0, yaw0 = map(float, st[:3])
         elif len(T):
             x0, y0, yaw0 = T[-1]
-        else:
-            x0 = y0 = yaw0 = 0.0
-            print('  출발 pose 없음(/map_traj 비어 있음) → (0, 0, 0). -p start:=[x,y,yaw] 로 지정', flush=True)
-        print(f'  출발 pose = ({x0:.2f}, {y0:.2f}, {yaw0:.2f}) → {base}_raceline.csv', flush=True)
+        else:                   # 제공 지도(궤적 없음): 출발선 자동, 진행 방향은 local_planner 가 출발 때 차 방향으로 맞춤
+            x0 = y0 = yaw0 = None
+            print('  출발 pose 없음(/map_traj 비어 있음) → 출발선 자동 선택', flush=True)
+        if x0 is not None:
+            print(f'  출발 pose = ({x0:.2f}, {y0:.2f}, {yaw0:.2f}) → {base}_raceline.csv', flush=True)
         os.makedirs(os.path.dirname(base), exist_ok=True)
         t0 = time.time()
         R, _ = raceline.make(yml, x0, y0, yaw0, prm['clear'], prm['kmax'], base + '_raceline.csv',

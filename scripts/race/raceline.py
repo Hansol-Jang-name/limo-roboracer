@@ -194,6 +194,33 @@ def start_candidates(m, x0, y0, yaw0, traj, step=0.25):
                 yield (x, y, yaw)
 
 
+def auto_poses(m, k=12, max_cut=3.0):
+    """출발 pose 없이(제공 지도, 매핑 궤적 없음) 루프 추출용 출발선 후보를 지도에서 고른다.
+    트랙 중앙(벽 거리 능선)의 점마다 24방향으로 수직 절단선을 그어 가장 짧게 양쪽 벽에 닿는 방향 = 트랙 진행 방향.
+    진행 방향의 앞/뒤(±180°)는 여기서 정하지 않는다(주행 노드가 출발 순간 차 방향에 맞춰 뒤집음)."""
+    D = m.dist
+    w = max(3, int(round(0.3 / m.res)) | 1)
+    ridge = (D >= ndimage.maximum_filter(D, size=w) - 1e-9) & (D >= 0.3)
+    rr, cc = np.nonzero(ridge)
+    if not len(rr):
+        return
+    order = np.random.default_rng(0).permutation(len(rr))
+    n = 0
+    for j in order[:200]:
+        x, y = m.xy(rr[j], cc[j])
+        best = None
+        for yaw in np.arange(0, math.pi, math.pi / 24):
+            cut, both = cut_line(m, x, y, yaw, lmax=max_cut)
+            if both and (best is None or len(cut) < best[0]):
+                best = (len(cut), yaw)
+        if best is None or best[0] * m.res / 2 > max_cut:
+            continue
+        yield (float(x), float(y), float(best[1]))
+        n += 1
+        if n >= k:
+            return
+
+
 def extract_loop(m, x0, y0, yaw0, c_min):
     """출발선 절단 + 최소비용 경로로 트랙 한 바퀴 추출 (진행방향 순서)"""
     t = np.array([math.cos(yaw0), math.sin(yaw0)])
@@ -578,6 +605,37 @@ def make(yml, x0=0.0, y0=0.0, yaw0=0.0, clear=0.30, kmax=1.25, out=None, verbose
     # 1) 빠른 방식: 최단선 + QP (장애물 없는 트랙은 대부분 여기서 끝)
     P = None
     Lt = float(np.sum(np.hypot(*np.diff(T, axis=0).T))) if T is not None and len(T) > 1 else 0.0
+    if x0 is None:
+        # 출발 pose 모름(제공 지도): 자동 후보 중 루프가 닫히는 것 3개를 뽑아 가장 긴 루프(트랙 한 바퀴) 사용
+        found = []
+        for cx, cy, cyaw in auto_poses(m):
+            for c_min in (0.25, 0.20, 0.16, 0.13):
+                try:
+                    Pc = extract_loop(m, cx, cy, cyaw, c_min)
+                except RuntimeError:
+                    continue
+                Lp = float(np.sum(np.hypot(*np.diff(np.vstack([Pc, Pc[:1]]), axis=0).T)))
+                found.append((Lp, cx, cy, cyaw))
+                break
+            if len(found) >= 5:
+                break
+        if not found:
+            raise RuntimeError('루프 추출 실패(자동 출발선 후보 없음)')
+        # 같은 고리(길이 4 % 이내)끼리 묶어 가장 많이 나온 고리 = 트랙. 동수면 짧은 쪽
+        # (덕트 바깥 바닥이 지도에 빈칸으로 넓게 있으면 트랙 밖 고리가 섞일 수 있음 → 경고, png 로 확인)
+        groups = []
+        for f in sorted(found):
+            if groups and f[0] <= groups[-1][0][0] * 1.04:
+                groups[-1].append(f)
+            else:
+                groups.append([f])
+        g = max(groups, key=lambda g: (len(g), -g[0][0]))
+        _, x0, y0, yaw0 = g[0]
+        if verbose:
+            print(f'  자동 출발선: ({x0:.2f}, {y0:.2f}, {yaw0:.2f}), 후보 루프 길이 '
+                  + ', '.join(f'{f[0]:.1f}' for f in found))
+            if len(groups) > 1:
+                print('  경고: 길이가 다른 고리가 여러 개(트랙 밖 통로 가능) → _raceline.png 로 확인')
     for nc, (cx, cy, cyaw) in enumerate(start_candidates(m, x0, y0, yaw0, T3)):
         if nc > 60:
             break
@@ -704,7 +762,11 @@ def main():
     if not a.pose and a.traj:
         a.pose = list(np.loadtxt(a.traj, delimiter=',', skiprows=1)[-1, :3])
         print(f'출발 pose(궤적 마지막) = ({a.pose[0]:.2f}, {a.pose[1]:.2f}, {a.pose[2]:.2f})', flush=True)
-    x0, y0, yaw0 = (list(a.pose) + [0.0, 0.0, 0.0])[:3]
+    if a.pose:
+        x0, y0, yaw0 = (list(a.pose) + [0.0, 0.0, 0.0])[:3]
+    else:                       # 제공 지도(궤적 없음): 출발선 자동, 진행 방향은 주행 노드가 출발 때 차 방향으로 맞춤
+        x0 = y0 = yaw0 = None
+        print('출발 pose·궤적 없음 → 출발선 자동 선택', flush=True)
     make(a.map, x0, y0, yaw0, a.clear, a.kmax, a.out, traj=a.traj, use_astar=a.astar)
 
 

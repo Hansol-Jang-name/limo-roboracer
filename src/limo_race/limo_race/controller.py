@@ -17,9 +17,10 @@ import rclpy
 import tf2_ros
 from geometry_msgs.msg import PoseStamped, Twist
 from limo_race_msgs.msg import ControlEvent, RacePlan
-from nav_msgs.msg import Odometry
+from nav_msgs.msg import Odometry, Path
 from rclpy.callback_groups import MutuallyExclusiveCallbackGroup
 from rclpy.executors import MultiThreadedExecutor
+from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 from rclpy.signals import SignalHandlerOptions
 from rclpy.time import Time
 from std_msgs.msg import Empty
@@ -48,6 +49,9 @@ class Controller(RaceBase):
         self.create_subscription(Odometry, rd.PROF['topics']['odom'], self.on_odom, 10, callback_group=cg_ctrl)
         self.create_subscription(Empty, '/race/go', self.on_go, 10, callback_group=cg_ctrl)
         self.create_subscription(RacePlan, '/race/plan', self.on_plan, 5, callback_group=cg_plan)
+        self.create_subscription(Path, '/race/line_aligned', self.on_line, QoSProfile(
+            depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL, reliability=ReliabilityPolicy.RELIABLE),
+            callback_group=cg_ctrl)
         self.man = None
         self.plan = None
         self.t_go = None
@@ -65,6 +69,14 @@ class Controller(RaceBase):
         self.create_timer(0.025, self.control_step, callback_group=cg_ctrl)
         self.tfb = tf2_ros.Buffer()
         self.tfl = tf2_ros.TransformListener(self.tfb, self, spin_thread=True)
+
+    def on_line(self, m):
+        """local_planner 가 출발 전 차 위치·방향에 맞춘 레이스라인(같은 점 → 같은 인덱스)"""
+        if self.t_go is not None or len(m.poses) < 4:
+            return
+        self.set_line(common.path_array(m))
+        self.idx = None
+        self.last_idx_for_lap = None
 
     # ---------- planner 에서 온 경로 ----------
     def on_plan(self, m):

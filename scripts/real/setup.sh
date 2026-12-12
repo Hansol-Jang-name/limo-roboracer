@@ -27,8 +27,10 @@ CODE=$(cd "$(dirname "$0")/../.." && pwd)
 DOCS=$HOME/Documents
 [ -f "$CODE/config/robots/$ROBOT.yaml" ] || { echo "프로파일 없음: $CODE/config/robots/$ROBOT.yaml"; exit 1; }
 case "$CODE" in "$DOCS"/*) ;; *) echo "경고: 코드가 ~/Documents 밖에 있다($CODE). 공지 규칙상 ~/Documents 안에 둘 것.";; esac
-LO=${ROS_LOCALHOST_ONLY:-1}
-DOM=${ROS_DOMAIN_ID:-0}
+# 통신 설정은 로그인 환경과 무관하게 고정(2026-12-12 로봇은 로그인 메뉴가 ROS_DOMAIN_ID=6 을 넣어 둠 → 드라이버·컨테이너가 엇갈림).
+# 바꿀 때만 LIMO_DOMAIN / LIMO_LOCALHOST 환경변수로.
+LO=${LIMO_LOCALHOST:-1}
+DOM=${LIMO_DOMAIN:-0}
 
 echo "[setup] robot=$ROBOT image=$IMAGE code=$CODE ROS_LOCALHOST_ONLY=$LO ROS_DOMAIN_ID=$DOM"
 if [ -n "$TAR" ]; then
@@ -69,11 +71,4 @@ exec bash "$CODE/scripts/real/run.sh" "\$@"
 EOS
 chmod +x "$DOCS/race"
 echo
-echo "준비 끝. 주행:  ~/Documents/race        (저장 지도로: ~/Documents/race skip,  끝낼 때: ~/Documents/race off)"
-echo
-echo "다음(단계별로 할 때):"
-echo "  (드라이버가 안 켜져 있으면 먼저) $(python3 -c "import yaml;print(yaml.safe_load(open('$CODE/config/robots/$ROBOT.yaml'))['host']['driver_launch'])" 2>/dev/null)"
-[ "$ROBOT" = limo1 ] && echo "    (LIMO1은 조교 컨테이너 yspark98/limo1_humble 안에서 실행 — 공지 참고)"
-echo "  sudo docker exec -it limo_race bash"
-echo "  cd $CODE/scripts/real && python3 check_sensors.py --robot $ROBOT"
-echo "  (ros2 버전) ros2 run limo_race check_sensors --ros-args -p robot:=$ROBOT"
+echo "준비 끝. 주행:  ~/Documents/race given 지도이름   (매핑부터: ~/Documents/race map 이름,  끝낼 때: ~/Documents/race off)"

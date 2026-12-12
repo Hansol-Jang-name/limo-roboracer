@@ -17,11 +17,46 @@ N_COARSE, N_FINE = 60, 120   # 후보 수(top 50)가 정확도에 중요: top 20
 MIN_CLEAR = 0.12        # 차 중심이 벽에서 이 거리 이상인 칸만 후보
 OK_SCORE = 0.45         # 확정 최소 점수
 OK_MARGIN = 0.06        # 1등 - 2등 최소 차이(스캔 1장)
-OK_MARGIN_MULTI = 0.02  # 스캔 여러 장 평균일 때
-HYP_MARGIN = 0.05       # 애매할 때 함께 추적할 후보: 1등 점수 - 0.05 이상
+OK_MARGIN_MULTI = 0.02  # 스캔 여러 장 평균일 때. 0.05 로 올리면 틀린 확정은 줄지만(현장·지도 차이 시험) 긴 직선에서 후보 20곳 출발이
+                        # 잦아지고, 옆·앞 장애물이 있으면 달리다 틀린 후보로 바뀌어 덕트 충돌(시뮬) → 0.02 유지
+HYP_MARGIN = 0.12       # 애매할 때 함께 추적할 후보: 1등 점수 - 0.12 이상(현장·지도 차이로 정답이 1등보다 0.04~0.11 낮을 수 있음)
+HYP_MIN_SCORE = 0.30    # 확정 기준(0.45)에 못 미쳐도 1등이 이 이상이면 후보 여러 곳으로 출발 가능(READY 가 영영 안 뜨는 것 방지)
 HYP_MAX = 20            # 반원 U턴은 원호 위 어디든 같은 모양(연속) → 점 몇 개가 아니라 원호를 덮을 만큼
 W_FREE = 0.7            # 빈 공간 위반 감점: 빔이 지나간 길(25·50·75 %, 끝점 15 cm 앞)이 지도 빈칸이 아니면
                         # (끝점-가까운 벽 거리만 보면 빔이 벽을 뚫는 틀린 자세도 점수가 높음 → 방향 40° 틀린 자세가 1등)
+
+
+FG_MAX_LEN = 0.6        # 앞에 떠 있는 작은 물체(상대 차·장애물·사람 다리) 최대 길이(m): 위치 찾기 스캔에서 뺀다
+FG_JUMP = 0.25          # 덩어리 양 끝에서 뒤쪽(배경)까지 거리 차 최소(m)
+
+
+def drop_foreground(a, r, max_len=FG_MAX_LEN, jump=FG_JUMP):
+    """정지 스캔에서 '앞에 떠 있는 작은 덩어리'를 뺀다 → (a, r, 뺀 점 수).
+    출발할 때 바로 옆의 상대 차·앞의 장애물은 지도에 없어서 진짜 자세의 점수를 깎고, 모양이 비슷한 다른 직선을
+    1등으로 만들었다(시뮬: 옆 0.35 m 상자 + 앞 2.2 m 상자 → 반대편 직선·반대 방향 후보로 출발, 덕트 접촉).
+    판단(자세 몰라도 됨): 각도 순 연속 점을 거리 차로 끊어 덩어리로 나누고, 길이 < max_len 이면서 양쪽 이웃이
+    jump 이상 멀거나(배경) 점이 없으면 앞 물체. 벽은 길게 이어져 남는다."""
+    n = len(r)
+    if n < 10:
+        return a, r, 0
+    inc = np.median(np.diff(a)) if n > 1 else 0.01
+    brk = (np.abs(np.diff(r)) > np.maximum(0.1, 0.05 * r[:-1])) | (np.diff(a) > 3 * inc)
+    starts = np.concatenate([[0], np.nonzero(brk)[0] + 1])
+    ends = np.concatenate([starts[1:], [n]])
+    keep = np.ones(n, bool)
+    for k, (i0, i1) in enumerate(zip(starts, ends)):
+        x0, y0 = r[i0] * math.cos(a[i0]), r[i0] * math.sin(a[i0])
+        x1, y1 = r[i1 - 1] * math.cos(a[i1 - 1]), r[i1 - 1] * math.sin(a[i1 - 1])
+        if math.hypot(x1 - x0, y1 - y0) >= max_len:
+            continue
+        # 이웃: 각도 간격이 크면(빈 방향 = 먼 배경) 배경으로 본다. 스캔 끝은 모름 → 반대쪽만 본다
+        lb = i0 == 0 or (a[i0] - a[i0 - 1] > 3 * inc) or r[i0 - 1] > r[i0] + jump
+        rb = i1 == n or (a[i1] - a[i1 - 1] > 3 * inc) or r[i1] > r[i1 - 1] + jump
+        if i0 == 0 and i1 == n:
+            continue
+        if lb and rb:
+            keep[i0:i1] = False
+    return a[keep], r[keep], int((~keep).sum())
 
 
 def _wrap(a):
@@ -198,7 +233,7 @@ class GlobalLoc:
         # 애매할 때: 점수가 1등과 거의 같은 '트랙 기준 서로 다른' 자세들(최대 HYP_MAX) → localizer 가 후보마다 파티클을
         # 나눠 뿌리고 달리면서 가려낸다(모양이 같은 구간: 반원 U턴, 비슷한 헤어핀 입구가 늘어선 직선, 대칭 트랙)
         hyps = [tuple(map(float, b[1:]))]
-        if not ok and b[0] >= OK_SCORE:
+        if not ok and b[0] >= HYP_MIN_SCORE:
             for r in refined[1:]:
                 if r[0] < b[0] - HYP_MARGIN:
                     break
@@ -214,7 +249,7 @@ class GlobalLoc:
         R = self.search(scans[0], center=center, radius=radius)
         if R['pose'] is None or len(scans) < 2:
             return R
-        cands = self.refined[:20]
+        cands = self.refined[:50]        # 첫 장 상위 50 전부(20개면 첫 장에서 20위 밖인 진짜 자세를 영영 못 고름 — 앞 물체가 가릴 때)
         P = np.array([c[1:] for c in cands])
         tot = np.zeros(len(P))
         for pts in scans:

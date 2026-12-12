@@ -17,6 +17,8 @@
 인자(launch 와 같다): calib:=auto  sim:=false  own_odom:=false  viz:=true  lite:=auto  slow:=false  global_only:=false
       skip_mapping:=true (이미 저장한 NAME 지도로 2)부터)   skip_raceline:=true (NAME_raceline.csv 있으면 3)부터)
       ctl:=파일 (키를 이 FIFO 에서도 받는다 — run.sh 용)
+      prep:=true (레이스라인까지만 만들고 끝 — 경기 전 미리 생성, run.sh prep)
+READY 전에 Enter = 출발 예약: 위치가 확정돼 READY 가 뜨는 즉시 출발(다시 누를 필요 없음).
 """
 import math
 import os
@@ -33,13 +35,14 @@ from limo_race.tools import ros_params
 
 DEF = dict(robot='limo_pro', calib='auto', map='map', vmax='1.0', sim='false', own_odom='false', viz='true',
            lite='auto', slow='false', global_only='false', skip_mapping='false', skip_raceline='false',
-           ctl='', log='', learn='true')
+           ctl='', log='', learn='true', prep='false')
 KEYS = queue.Queue()            # '' (Enter), 'y', 'r', 'q'
 QUIT = threading.Event()
 READY = threading.Event()
 LOG = {'f': None}
 ANSI = re.compile(r'\x1b\[[0-9;]*m')
 LOCK = threading.Lock()
+RESULT = {'rc': 0}              # 끝 코드(run.sh prep 이 성공 여부 확인): 0 정상, 2 레이스라인 실패, 3 주행 프로그램 종료
 
 
 def on_int(*_):
@@ -150,9 +153,13 @@ def fifo_keys(path):
     key_reader(iter(f.readline, ''))
 
 
-def next_key(procs=(), accept=('',), on_other=None):
-    """accept 중 하나가 올 때까지. 종료(Ctrl+C/q) → 'quit', 감시 프로세스가 죽으면 'died'."""
+def next_key(procs=(), accept=('',), on_other=None, timeout=None):
+    """accept 중 하나가 올 때까지. 종료(Ctrl+C/q) → 'quit', 감시 프로세스가 죽으면 'died'.
+    timeout(s) 안에 아무 일도 없으면 TimeoutError."""
+    t0 = time.time()
     while True:
+        if timeout is not None and time.time() - t0 > timeout:
+            raise TimeoutError
         if QUIT.is_set():
             return 'quit'
         for p in procs:
@@ -237,6 +244,11 @@ def open_log(a, base):
 
 
 def main():
+    _main()
+    return RESULT['rc']          # console_scripts 가 sys.exit(main()) → 끝 코드
+
+
+def _main():
     import rclpy
     from geometry_msgs.msg import PoseWithCovarianceStamped
     from rclpy.signals import SignalHandlerOptions
@@ -258,6 +270,12 @@ def main():
     pub_go = n.create_publisher(Empty, '/race/go', 10)
     pub_init = n.create_publisher(PoseWithCovarianceStamped, '/initialpose', 10)
     pub_reloc = n.create_publisher(Empty, '/race/relocalize', 10)
+    # 위치 확정 여부(localizer): 확정 전 Enter 는 출발 예약(READY 뒤 차를 옮기면 확정이 풀린다)
+    from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
+    from std_msgs.msg import Bool
+    LOC = {'ok': None}
+    n.create_subscription(Bool, '/race/loc_ok', lambda m: LOC.__setitem__('ok', bool(m.data)), QoSProfile(
+        depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL, reliability=ReliabilityPolicy.RELIABLE))
     arg = lambda *ks: [f'{k}:={a[k]}' for k in ks]                  # noqa: E731
     relay = start(['ros2', 'run', 'limo_race', 'viz_relay']) if yes('viz') else None
     procs = []
@@ -296,6 +314,7 @@ def main():
             procs = []
         elif not os.path.exists(base + '.yaml'):
             say(f'지도 없음: {base}.yaml')
+            RESULT['rc'] = 2
             return
         # ---------- 2) global path ----------
         if not (yes('skip_raceline') and os.path.exists(base + '_raceline.csv')):
@@ -312,7 +331,11 @@ def main():
             procs = []
             if rg.returncode != 0 or not os.path.exists(base + '_raceline.csv'):
                 say('레이스라인 생성 실패 → 종료 (지도는 저장됨: ' + base + '.yaml)')
+                RESULT['rc'] = 2
                 return
+        if yes('prep'):
+            say('레이스라인 준비 끝: ' + base + '_raceline.csv')
+            return
         # ---------- 3) 주행 ----------
         while not KEYS.empty():                 # 준비 중에 눌린 Enter 로 바로 출발하지 않게
             KEYS.get_nowait()
@@ -326,20 +349,43 @@ def main():
             say('주행 준비 중... 로봇을 출발 위치에 주행 방향으로 놓기 → [위치] 확정 + READY 뜨면 Enter = 출발   '
                 '(조종기 SWB 가운데 = 일시정지, 위 = 재출발, Ctrl+C = 정지)')
         went = False
+        reserved = False                # READY 전에 Enter = 출발 예약
+        t_wait = time.time()
+        t_note = t_wait
+        prev_ready = False
         while True:
-            k = next_key(procs, ('', 'r'))
+            rclpy.spin_once(n, timeout_sec=0.0)
+            ready = READY.is_set() and LOC['ok'] is not False      # loc_ok 를 안 내는 경우(매핑 궤적 시작)는 READY 만
+            if ready != prev_ready:
+                prev_ready = ready
+                t_wait = t_note = time.time()
+            if not went and ready and reserved:
+                went = send_go(n, pub_go)
+                reserved = not went
+            if not went and not ready and time.time() - t_note > 5.0:
+                t_note = time.time()
+                say(f'[대기] 위치 찾는 중 {time.time() - t_wait:.0f} s' + (' (출발 예약됨)' if reserved else ''))
+            try:
+                k = next_key(procs, ('', 'r'), timeout=0.5)
+            except TimeoutError:
+                continue
+            rclpy.spin_once(n, timeout_sec=0.0)
+            ready = READY.is_set() and LOC['ok'] is not False
             if k == 'quit':
                 say('정지')
                 return
             if k == 'died':
                 say('주행 프로그램이 종료됨')
+                RESULT['rc'] = 3
                 return
             if k == 'r':
                 relocalize(pub_init, base, pub_reloc)
             elif went:
                 say('주행 중: Ctrl+C = 정지, r Enter = 재위치')
-            elif not READY.is_set():
-                say('아직 READY 아님 — 기다렸다가 Enter')
+            elif not ready:
+                if not reserved:
+                    reserved = True
+                    say('[출발 예약] 위치가 확정돼 READY 가 뜨는 즉시 출발한다 (취소: Ctrl+C)')
             else:
                 went = send_go(n, pub_go)
     finally:
@@ -359,4 +405,4 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    sys.exit(main())

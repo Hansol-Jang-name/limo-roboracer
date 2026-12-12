@@ -3,8 +3,8 @@ source /opt/ros/humble/setup.bash
 source /opt/limo_ws/install/setup.bash
 # 우리 ROS2 패키지(limo_race) — 컨테이너 작업 폴더(코드 폴더)에 빌드돼 있으면
 [ -f "$PWD/install/setup.bash" ] && source "$PWD/install/setup.bash"
-# 프롬프트: (limo_race) 노란색 + 경로 파란색 → 컨테이너 안인지 한눈에 구분
-PS1='\[\e[01;33m\](limo_race)\[\e[0m\] \[\e[01;34m\]\w\[\e[0m\]\$ '
+# 프롬프트: (mingyu) 노란색 + 경로 파란색 → 컨테이너 안인지 한눈에 구분
+PS1='\[\e[01;33m\](mingyu)\[\e[0m\] \[\e[01;34m\]\w\[\e[0m\]\$ '
 
 # ── 짧은 명령 (컨테이너 안). 지도 이름 생략 = t1 ──
 # race [이름] [속도]   매핑 → 레이스라인 → 주행 준비 (통합본, 기본 1.0 m/s)

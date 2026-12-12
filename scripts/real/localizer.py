@@ -30,7 +30,7 @@ from sensor_msgs.msg import LaserScan
 from std_msgs.msg import Bool, Empty
 from tf2_ros import Buffer, TransformBroadcaster, TransformListener
 
-from global_loc import GlobalLoc
+from global_loc import GlobalLoc, drop_foreground, HYP_MIN_SCORE
 from robot_profile import add_args, load_profile, scan_valid
 from rt_common import yaw_of
 
@@ -171,9 +171,43 @@ class Localizer(Node):
         print(f'[위치] 재위치 시작: ({self.est[0]:.2f}, {self.est[1]:.2f}) 반경 {RELOC_RADIUS} m', flush=True)
 
     # ---------- 자동 위치 찾기 ----------
+    def moved_check(self, m, od):
+        """출발 전·재위치 중 확정된 뒤 차를 들어 옮기면(또는 돌려 놓으면) 확정을 풀고 다시 찾는다.
+        (확정을 그대로 두면 옮긴 직후 Enter 를 눌렀을 때 옛 위치로 출발) 판단: odom 이 5 cm/5° 넘게 변함(돌리면 IMU 가 잡음)
+        또는 확정 때 스캔과 비교해 빔 40 % 이상이 0.15 m 넘게 달라진 스캔이 2장 연속(들어서 옮기면 바퀴 odom 은 그대로).
+        직전 스캔과 비교하면 한 번에 옮겨 놓은 경우 변화가 한 장에만 생겨 못 잡는다(시뮬 순간이동에서 확인)."""
+        rr = np.asarray(m.ranges, np.float32)
+        if not self.found or self.mode != 'search':
+            self.od_found = self.rr_found = None
+            self.n_diff = 0
+            return
+        if getattr(self, 'od_found', None) is None or getattr(self, 'rr_found', None) is None:
+            self.od_found, self.rr_found, self.n_diff = np.array(od), rr, 0
+            return
+        o, ref = self.od_found, self.rr_found
+        moved = (math.hypot(od[0] - o[0], od[1] - o[1]) > 0.05
+                 or abs(math.atan2(math.sin(od[2] - o[2]), math.cos(od[2] - o[2]))) > math.radians(5))
+        if ref.size == rr.size:
+            rmin = float(self.prof['lidar'].get('range_min', 0.1))
+            v = np.isfinite(rr) & np.isfinite(ref) & (rr > rmin) & (ref > rmin)
+            frac = float((np.abs(rr[v] - ref[v]) > 0.15).mean()) if v.sum() > 20 else 0.0
+            self.n_diff = self.n_diff + 1 if frac > 0.4 else 0
+            moved = moved or self.n_diff >= 2
+        if moved:
+            self.found = False
+            self.od_found = self.rr_found = None
+            self.n_diff = 0
+            self.sbuf.clear()
+            self.s_gen += 1
+            self.s_res = None
+            self.send_ok()
+            print('[위치] 차가 옮겨짐 → 다시 찾는 중 (확정 전 Enter = 출발 예약)', flush=True)
+
     def collect(self, m, od):
         """탐색용 정지 스캔 모음(base 좌표 끝점). 차가 움직이면(들어서 옮김 포함) 모은 것 버림"""
+        self.moved_check(m, od)
         a, r = scan_valid(m, self.prof)
+        a, r, self.n_fg = drop_foreground(a, r)      # 상대 차·장애물처럼 앞에 떠 있는 작은 물체는 위치 찾기에서 뺀다
         if r.size < 10 or self.lx is None:
             return
         lx, ly, lt = self.lx
@@ -218,7 +252,8 @@ class Localizer(Node):
         now = time.monotonic()
         x, y, th = R['pose']
         hyps = R.get('hyps') or []
-        if not R['ok'] and len(hyps) >= 2:
+        # 후보 여럿, 또는 점수가 확정 기준에 못 미치는 후보 하나(현장이 지도와 많이 다름) → 출발은 가능하게, 달리면서 가려냄/바로잡음
+        if not R['ok'] and hyps and (len(hyps) >= 2 or R['score'] >= HYP_MIN_SCORE):
             self.apply_multi(hyps, R, od, dt, now)
             return
         if R['ok']:
@@ -238,7 +273,7 @@ class Localizer(Node):
             if moved or not self.found or now - self.t_status > 15.0:
                 self.t_status = now
                 print(f'[위치] 확정 ({x:.2f}, {y:.2f}, {math.degrees(th):.0f}°) 점수 {R["score"]:.2f} / 2등 {R["second"]:.2f} '
-                      f'({dt:.1f} s) → 엔터로 출발 가능', flush=True)
+                      f'({dt:.1f} s) → ' + ('SWB 위 = 재출발' if self.reloc_center is not None else '엔터로 출발 가능'), flush=True)
             self.found = True
             self.send_ok()
         elif now - self.t_status > 3.0:
@@ -276,7 +311,7 @@ class Localizer(Node):
             self.t_status = now
             print(f'[위치] 후보 {len(hyps)}곳(모양이 같은 구간, 점수 {R["score"]:.2f} / {R["second"]:.2f}): '
                   + ', '.join(f'({h[0]:.1f}, {h[1]:.1f}, {math.degrees(h[2]):.0f}°)' for h in hyps[:4]) + (' …' if len(hyps) > 4 else '')
-                  + f' ({dt:.1f} s) → 엔터로 출발 가능(달리면서 가려냄)', flush=True)
+                  + f' ({dt:.1f} s) → ' + ('SWB 위 = 재출발' if self.reloc_center is not None else '엔터로 출발 가능') + '(달리면서 가려냄)', flush=True)
         self.found = True
         self.send_ok()
 
@@ -405,6 +440,7 @@ class Localizer(Node):
         if math.hypot(d[0], d[1]) > UPD_DIST or abs(d[2]) > UPD_ANG or self.nupd == 0:
             self.motion(d)
             a, r = scan_valid(m, self.prof)
+            a, r, _ = drop_foreground(a, r)   # 지도에 없는 작은 물체(장애물·상대 차)가 자세를 끌어당기지 않게
             if r.size >= 10:
                 sel = np.linspace(0, r.size - 1, min(N_BEAMS, r.size)).astype(int)
                 lx, ly, lt = self.lx
@@ -421,6 +457,10 @@ class Localizer(Node):
             self.nupd += 1
             self.cur_mask = self.prune()
             self.est = self.estimate(self.cur_mask)
+            if self.mode == 'search' and self.lab is not None and self.hyps:
+                # 출발 전 여러 후보: 정지 중 미세한 odom 흔들림으로 후보별 가중치가 바뀌어 발행 자세가 후보 사이를 오가면
+                # 주행 노드가 레이스라인을 계속 다시 맞추며 계획을 버려 READY 가 안 뜸 → 출발 전에는 정지 탐색 1등 후보로 고정
+                self.est = np.array(self.hyps[0])
             self.t_proc.append(time.perf_counter() - t0)
             self.check_lost()
             # map→odom = est ∘ odom⁻¹

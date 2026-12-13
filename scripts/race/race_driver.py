@@ -1377,6 +1377,8 @@ def main():
     global PROF, WB, REAR, K_MAX, TRACK_RATIO, V_MAX, M2O_TAU, LEARN, ALIGN, C_SOFT
     if a.clear:
         C_SOFT = a.clear
+    elif a.robot:
+        C_SOFT = 0.22                                   # 실차 기본(레이스라인 clear 0.22 와 같게)
     global A_LAT
     if a.alat:
         A_LAT = a.alat

@@ -27,7 +27,7 @@ from limo_race.planner_base import RaceBase, cleanup, rd, stop_tf, wait_map_line
 
 from raceline import GridMap  # noqa: E402
 
-PARAMS = dict(robot='limo_pro', calib='auto', sim=False, vmax=1.0, lite='auto', slow=False, global_only=False, clear=0.30, alat=1.2)
+PARAMS = dict(robot='limo_pro', calib='auto', sim=False, vmax=1.0, lite='auto', slow=False, global_only=False, clear=0.22, alat=1.2)
 MAN_TIMEOUT = 30.0      # controller 가 탈출 결과를 안 알려 오면 이 시간 뒤 해제
 
 

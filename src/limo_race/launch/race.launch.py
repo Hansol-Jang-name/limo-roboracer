@@ -17,7 +17,7 @@ from launch_ros.parameter_descriptions import ParameterValue as V
 
 def generate_launch_description():
     d = dict(robot='limo_pro', calib='auto', map='map', vmax='1.0', sim='false', own_odom='false', viz='true',
-             lite='auto', slow='false', global_only='false', go='false', map_server='true', learn='true', clear='0.30', alat='1.2')
+             lite='auto', slow='false', global_only='false', go='false', map_server='true', learn='true', clear='0.22', alat='1.2')
     args = [DeclareLaunchArgument(k, default_value=v) for k, v in d.items()]
     S = lambda k: V(C(k), value_type=str)    # noqa: E731
     B = lambda k: V(C(k), value_type=bool)   # noqa: E731

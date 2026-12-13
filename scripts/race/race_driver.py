@@ -289,6 +289,14 @@ class Race(Node):
         i = int(np.argmin(np.hypot(R[:, 0] - x, R[:, 1] - y)))
         t = R[(i + 1) % len(R)] - R[i - 1]
         rev = abs(math.atan2(math.sin(yaw - math.atan2(t[1], t[0])), math.cos(yaw - math.atan2(t[1], t[0])))) > math.pi / 2
+        # 출발한 뒤(SWB 정지 후 다시 놓기·위치 후보 바뀜으로 다시 맞출 때)는 처음 출발 방향을 유지(역주행 방지).
+        # 차가 반대를 보고 놓였으면 레이스라인 방향은 그대로 두고 차가 돌아서 간다.
+        if self.go:
+            if getattr(self, 'go_rev', None) is None:
+                self.go_rev = bool(getattr(self, 'aligned_rev', False))
+            if rev != self.go_rev:
+                print('[방향] 차가 처음 출발 방향과 반대로 놓임 → 처음 방향 유지(역주행 안 함)', flush=True)
+            rev = self.go_rev
         if rev:
             R = R[::-1]
             i = len(R) - 1 - i
@@ -1348,6 +1356,7 @@ def main():
     ap.add_argument('--calib', default=None, help='로봇별 보정 yaml')
     ap.add_argument('--sim', action='store_true', help='--robot 과 함께: 시뮬 시간 사용(실차 흉내 시뮬)')
     ap.add_argument('--vmax', type=float, default=None, help='최고 속도 m/s (첫 실차 시험은 0.3~0.5)')
+    ap.add_argument('--clear', type=float, default=None, help='벽 여유(레이스라인 raceline.py --clear 와 같은 값, 기본 0.30)')
     ap.add_argument('--lite', action='store_true', help='계산 줄이기(Jetson Nano): 정거장 12개, 횡후보 0.12 m, 능선 3')
     ap.add_argument('--no-lite', action='store_true', help='실차 프로파일이 lite 를 기본으로 켜도(planner.lite) 끈다')
     ap.add_argument('--no-learn', action='store_true', help='실차: 주행 중 조향 자동 보정 끄기(보정 파일 값 고정)')
@@ -1364,7 +1373,9 @@ def main():
         a.traj = stem + '_traj.csv'
     a.odom = a.init is None
     a.sim_time = True
-    global PROF, WB, REAR, K_MAX, TRACK_RATIO, V_MAX, M2O_TAU, LEARN, ALIGN
+    global PROF, WB, REAR, K_MAX, TRACK_RATIO, V_MAX, M2O_TAU, LEARN, ALIGN, C_SOFT
+    if a.clear:
+        C_SOFT = a.clear
     LEARN = not a.no_learn
     ALIGN = not a.no_align
     if a.vmax is not None:

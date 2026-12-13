@@ -35,7 +35,7 @@ from limo_race.tools import ros_params
 
 DEF = dict(robot='limo_pro', calib='auto', map='map', vmax='1.0', sim='false', own_odom='false', viz='true',
            lite='auto', slow='false', global_only='false', skip_mapping='false', skip_raceline='false',
-           ctl='', log='', learn='true', prep='false')
+           ctl='', log='', learn='true', prep='false', clear='0.30', kmax='1.25')
 KEYS = queue.Queue()            # '' (Enter), 'y', 'r', 'q'
 QUIT = threading.Event()
 READY = threading.Event()
@@ -320,7 +320,7 @@ def _main():
         if not (yes('skip_raceline') and os.path.exists(base + '_raceline.csv')):
             ms = start(['ros2', 'run', 'limo_race', 'map_server', '--ros-args', '-p', f'map:={a["map"]}'])
             rg = start(['ros2', 'run', 'limo_race', 'raceline_generator', '--ros-args', '-p', f'map:={a["map"]}',
-                        '-p', 'stay:=false'])
+                        '-p', 'stay:=false', '-p', f'clear:={float(a["clear"])}', '-p', f'kmax:={float(a["kmax"])}'])
             procs = [ms, rg]
             while rg.poll() is None:
                 if QUIT.is_set():
@@ -341,7 +341,7 @@ def _main():
             KEYS.get_nowait()
         READY.clear()
         rc = start(['ros2', 'launch', 'limo_race', 'race.launch.py', 'viz:=false']
-                   + arg('robot', 'calib', 'map', 'vmax', 'sim', 'own_odom', 'lite', 'slow', 'global_only', 'learn'))
+                   + arg('robot', 'calib', 'map', 'vmax', 'sim', 'own_odom', 'lite', 'slow', 'global_only', 'learn', 'clear'))
         procs = [rc]
         if os.path.exists(base + '_traj.csv'):
             say('주행 준비 중... READY 뜨면 Enter = 출발   (r Enter = 재위치, Ctrl+C = 정지)')

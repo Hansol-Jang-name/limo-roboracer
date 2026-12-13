@@ -111,7 +111,7 @@ def load_robot(robot, calib='auto', log=print):
     return prof, cal
 
 
-def configure_driver(rd, prof, vmax, lite=False, slow=False):
+def configure_driver(rd, prof, vmax, lite=False, slow=False, clear=None):
     """race_driver 모듈 전역값을 실차 프로파일로 설정 (race_driver.py main 의 --robot 처리와 같다)."""
     rd.NO_SLOW = not slow
     if rd.lite_wanted(lite, prof):          # lite: true/false 또는 auto(= 프로파일 planner.lite)
@@ -127,6 +127,9 @@ def configure_driver(rd, prof, vmax, lite=False, slow=False):
     rd.K_MAX = math.tan(0.9 * float(veh.get('max_steer_center', 0.41))) / rd.WB
     rd.TRACK_RATIO = float(veh.get('track', 0.172)) / (2 * rd.WB)
     rd.M2O_TAU = 0.5
+    if clear and clear > 0:                 # 레이스라인 벽 여유와 같은 값(플래너가 다시 바깥으로 밀어내지 않게)
+        rd.C_SOFT = float(clear)
+        print(f'[벽 여유] {rd.C_SOFT:.2f} m', flush=True)
 
 
 # ---------------- 지도 이름 ----------------

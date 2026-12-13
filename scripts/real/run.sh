@@ -12,6 +12,7 @@
 #   race off                    주행 정지 + 드라이버까지 종료
 #   (예전 방식) race 이름 = 매핑부터 주행까지, race skip 이름 = 저장 지도로 주행
 #   덧붙이는 인자(순서 무관): 속도(기본 1.0) | fresh(제공 지도 레이스라인을 무시하고 새로 생성) | viz | 키:=값(bringup 인자, 예 learn:=false)
+#     레이스라인 안쪽으로: clear:=0.22(벽 여유, 기본 0.30) kmax:=1.6(곡률 한도, 기본 1.25) → 그 값으로 레이스라인 새로 생성 + 플래너 벽 여유도 같이
 # 키: Enter = 다음(매핑 끝 저장 / 출발), y Enter = 저장 경고 무시, r Enter = 재위치, Ctrl+C = 정지·종료(요약 출력)
 # SSH·창이 닫혀도 드라이버·주행은 계속된다 → 같은 명령을 다시 치면 이어서 본다. 로봇 호스트 파일은 건드리지 않는다.
 # 시뮬 시험용 환경변수: LIMO_CONTAINER(기본 limo_race), SUDO(기본 sudo, 빈 값 = 안 씀), NO_DRIVER=1, LIMO_ENV(컨테이너 추가 export)
@@ -114,7 +115,9 @@ copy_given() {          # $1 = yaml. MAP, SKIPRL 설정. 지도·이미지 복�
   [ -f "$IMG" ] || { err "지도 이미지 없음: $IMG (yaml 의 image: 확인)"; exit 1; }
   D=$CODE/maps/real
   mkdir -p "$D" 2>/dev/null || $SUDO mkdir -p "$D"
-  H=$(cat "$Y" "$IMG" | md5sum | cut -c1-32)
+  # 레이스라인 조절값(clear:= kmax:=)을 붙이면 그 값으로 만든 레이스라인만 재사용
+  RLOPT=$(printf '%s\n' $EXTRA | grep -E '^(clear|kmax):=' | sort | tr '\n' ' ')
+  H=$( { cat "$Y" "$IMG"; [ -n "$RLOPT" ] && echo "$RLOPT"; } | md5sum | cut -c1-32)
   SKIPRL=false
   if [ -z "$FRESH" ] && [ -f "$D/${MAP}_raceline.csv" ] && [ -f "$D/$MAP.yaml" ] && [ "$(cat "$D/${MAP}_raceline.src" 2>/dev/null)" = "$H" ]; then
     SKIPRL=true; say "제공 지도 $MAP: 미리 만든 레이스라인 사용(지도 동일)"; return 0
@@ -128,7 +131,7 @@ yaml.safe_dump(y, open(sys.argv[3],'w'), sort_keys=False)" "$Y" "$IMG" "$S/src.y
   mrm "$D/${MAP}_traj.csv" "$D/${MAP}_raceline.csv" "$D/${MAP}_raceline.png" "$D/${MAP}_raceline.src"
   dexec "python3 scripts/real/norm_map.py $S/src.yaml $D/$MAP" || { err "지도 변환 실패: $Y"; exit 1; }
   local GL="${Y%.yaml}_raceline.csv"
-  if [ -z "$FRESH" ] && [ -f "$GL" ]; then          # 연습: 매핑 궤적으로 만든 레이스라인을 같이 준 경우
+  if [ -z "$FRESH" ] && [ -z "$RLOPT" ] && [ -f "$GL" ]; then          # 연습: 매핑 궤적으로 만든 레이스라인을 같이 준 경우
     mcp "$GL" "$D/${MAP}_raceline.csv" && SKIPRL=true
     say "제공 지도 → $D/$MAP.yaml + 함께 있던 레이스라인 사용(연습. 새로 만들려면 fresh)"
   else

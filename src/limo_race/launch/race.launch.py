@@ -17,7 +17,7 @@ from launch_ros.parameter_descriptions import ParameterValue as V
 
 def generate_launch_description():
     d = dict(robot='limo_pro', calib='auto', map='map', vmax='1.0', sim='false', own_odom='false', viz='true',
-             lite='auto', slow='false', global_only='false', go='false', map_server='true', learn='true')
+             lite='auto', slow='false', global_only='false', go='false', map_server='true', learn='true', clear='0.30')
     args = [DeclareLaunchArgument(k, default_value=v) for k, v in d.items()]
     S = lambda k: V(C(k), value_type=str)    # noqa: E731
     B = lambda k: V(C(k), value_type=bool)   # noqa: E731
@@ -30,7 +30,7 @@ def generate_launch_description():
         Node(executable='global_path', name='global_path', parameters=[{'map': S('map')}], **o),
         Node(executable='localizer', name='localizer', parameters=[robot], **o),
         Node(executable='local_planner', name='local_planner',
-             parameters=[dict(robot, vmax=F('vmax'), lite=S('lite'), slow=B('slow'), global_only=B('global_only'))],
+             parameters=[dict(robot, vmax=F('vmax'), lite=S('lite'), slow=B('slow'), global_only=B('global_only'), clear=F('clear'))],
              **o),
         Node(executable='controller', name='controller', parameters=[dict(robot, vmax=F('vmax'), go=B('go'), learn=B('learn'))], **o),
         Node(executable='odom_tf', name='odom_tf',

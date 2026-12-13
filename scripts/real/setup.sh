@@ -2,7 +2,7 @@
 # 로봇에서 우리 실행 환경(docker 컨테이너 limo_race)을 띄운다. 로봇 호스트 설정은 건드리지 않는다.
 #
 # 0) 코드 받기 (처음 한 번, 로봇 터미널. 저장소 public → 인증 없음)
-#   git clone --depth 1 --filter=blob:none --sparse https://github.com/tjdalsrb0428-cloud/limo-roboracer.git ~/Documents/limo-roboracer
+#   git clone --depth 1 --filter=blob:none --sparse https://github.com/Hansol-Jang-name/limo-roboracer.git ~/Documents/limo-roboracer
 #   cd ~/Documents/limo-roboracer && git sparse-checkout set scripts config docker docs src/limo_race src/limo_race_msgs
 # 1) 실행
 #   bash ~/Documents/limo-roboracer/scripts/real/setup.sh limo_pro            # Docker Hub에서 pull

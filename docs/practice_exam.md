@@ -7,7 +7,7 @@
 
 ## 1. 준비 (인터넷 되는 동안, 한 줄)
 ```bash
-curl -skL https://raw.githubusercontent.com/tjdalsrb0428-cloud/limo-roboracer/exam/scripts/real/go.sh | bash
+curl -skL https://raw.githubusercontent.com/Hansol-Jang-name/limo-roboracer/exam/scripts/real/go.sh | bash
 ```
 - sudo 비밀번호 `wego` 를 한 번 묻는다.
 - 하는 일: 시계 맞추기 → 이전 흔적 정리(옛 컨테이너·남은 드라이버·ros2 데몬, root 파일) → 도메인 0 고정 → 코드 받기

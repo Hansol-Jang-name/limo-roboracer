@@ -8,6 +8,7 @@
 #   race prep 이름              maps/given/이름 레이스라인 미리 만들기(go.sh 가 자동으로 함)
 #   race drv                    드라이버만 화면에 띄우기(점검 줄 포함). Ctrl+C = 드라이버 종료
 #   race log                    마지막 주행 요약
+#   race rviz                   로봇 화면에 RViz(다른 창에서, race given 실행 중에): 위치 눈으로 확인, 틀리면 2D Pose Estimate
 #   race off                    주행 정지 + 드라이버까지 종료
 #   (예전 방식) race 이름 = 매핑부터 주행까지, race skip 이름 = 저장 지도로 주행
 #   덧붙이는 인자(순서 무관): 속도(기본 1.0) | fresh(제공 지도 레이스라인을 무시하고 새로 생성) | viz | 키:=값(bringup 인자, 예 learn:=false)
@@ -23,7 +24,7 @@ export ROS_DOMAIN_ID=${LIMO_DOMAIN:-0} ROS_LOCALHOST_ONLY=${LIMO_LOCALHOST:-1}
 CMD=""; MAP=t1; V=1.0; VIZ=false; EXTRA=""; GYAML=""; FRESH=""
 for a in "$@"; do
   case "$a" in
-    given|map|prep|drv|log|off|export|skip) [ -z "$CMD" ] && CMD=$a || MAP=$a;;
+    given|map|prep|drv|log|off|export|skip|rviz) [ -z "$CMD" ] && CMD=$a || MAP=$a;;
     fresh) FRESH=1;;
     viz) VIZ=true;;
     *:=*) EXTRA="$EXTRA $a";;
@@ -182,6 +183,19 @@ run_and_watch() {       # 주행 bringup 실행 → 보기 → 끝나면 요약
 }
 
 case "$CMD" in
+  rviz)
+    # 로봇 호스트의 rviz2 로 띄운다(우리 이미지엔 없음). 호스트 설정 파일은 안 건드리고 이 창에서만 환경을 맞춘다.
+    unset FASTRTPS_DEFAULT_PROFILES_FILE
+    source /opt/ros/humble/setup.bash 2>/dev/null
+    command -v rviz2 >/dev/null || { err "이 로봇엔 rviz2 가 없다 → RViz 없이 자동 위치 찾기만 사용"; exit 1; }
+    [ -n "$DISPLAY" ] || export DISPLAY=:0
+    say "RViz 켬 (도메인 $ROS_DOMAIN_ID, localhost $ROS_LOCALHOST_ONLY). 지도는 race given 이 실행 중이어야 보인다"
+    say "라이다 빨간 점이 지도 벽과 겹치면 그대로. 어긋나면 위쪽 '2D Pose Estimate' → 차 위치 클릭 → 달릴 방향으로 끌기"
+    say "확인 끝나면 RViz 창 닫기(Jetson CPU 확보) → 주행 창에서 Enter"
+    rviz2 -d "$CODE/config/rviz/real.rviz" > "$RUN/rviz.log" 2>&1
+    r=$?
+    [ $r -ne 0 ] && { err "rviz2 종료 코드 $r. 마지막 로그:"; tail -5 "$RUN/rviz.log"; }
+    say "RViz 닫힘"; exit 0;;
   off)
     if $SUDO docker ps --format '{{.Names}}' | grep -qx "$C" && running; then say "주행 정지"; send q; for _ in $(seq 30); do running || break; sleep 1; done; fi
     $SUDO docker exec "$C" pkill -9 -f "lib/limo_race/" 2>/dev/null

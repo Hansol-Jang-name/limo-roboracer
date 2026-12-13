@@ -12,7 +12,7 @@
 set -e
 ROBOT=${1:?사용법: setup.sh limo1|limo_pro [--tar 파일] [--image 이름]}
 shift
-IMAGE=tjdalsrb0428/limo-robot:v2
+IMAGE=hansoljang11/limo-robot:v2
 TAR=""
 UID_RUN=""
 while [ $# -gt 0 ]; do

@@ -2,7 +2,7 @@
 # 실습 끝: 우리가 로봇에 만든 것을 전부 지운다(컨테이너, 이미지, 코드, 선택: Wi-Fi 프로파일, /tmp bag).
 #   bash ~/Documents/limo-roboracer/scripts/real/teardown.sh [--wifi 핫스팟이름]
 # 지도·결과를 노트북으로 먼저 옮겼는지 확인하고 실행할 것.
-IMAGE_REPO=tjdalsrb0428/limo-robot
+IMAGE_REPO=hansoljang11/limo-robot
 WIFI=""
 [ "$1" = "--wifi" ] && WIFI=$2
 CODE=$(cd "$(dirname "$0")/../.." && pwd)

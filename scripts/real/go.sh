@@ -19,7 +19,7 @@ RAW=https://raw.githubusercontent.com/Hansol-Jang-name/limo-roboracer
 DOCS=$HOME/Documents
 CODE=$DOCS/limo-roboracer
 KEEP=$DOCS/.limo_keep
-IMAGE=tjdalsrb0428/limo-robot:v2
+IMAGE=hansoljang11/limo-robot:v2
 SUDO=${SUDO-sudo}
 export ROS_DOMAIN_ID=0 ROS_LOCALHOST_ONLY=1        # 로그인 메뉴가 넣은 값(예: 6조 ROS_DOMAIN_ID=6) 무시
 if (exec < /dev/tty) 2>/dev/null; then exec < /dev/tty; fi   # 키보드 입력(sudo 등)은 터미널에서

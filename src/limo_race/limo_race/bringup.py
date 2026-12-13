@@ -35,7 +35,7 @@ from limo_race.tools import ros_params
 
 DEF = dict(robot='limo_pro', calib='auto', map='map', vmax='1.0', sim='false', own_odom='false', viz='true',
            lite='auto', slow='false', global_only='false', skip_mapping='false', skip_raceline='false',
-           ctl='', log='', learn='true', prep='false', clear='0.22', kmax='1.7', alat='1.2')
+           ctl='', log='', learn='true', prep='false', clear='0.22', kmax='1.7', alat='2.2')
 KEYS = queue.Queue()            # '' (Enter), 'y', 'r', 'q'
 QUIT = threading.Event()
 READY = threading.Event()

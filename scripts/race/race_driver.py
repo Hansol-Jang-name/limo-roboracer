@@ -1357,7 +1357,7 @@ def main():
     ap.add_argument('--sim', action='store_true', help='--robot 과 함께: 시뮬 시간 사용(실차 흉내 시뮬)')
     ap.add_argument('--vmax', type=float, default=None, help='최고 속도 m/s (첫 실차 시험은 0.3~0.5)')
     ap.add_argument('--clear', type=float, default=None, help='벽 여유(레이스라인 raceline.py --clear 와 같은 값, 기본 0.30)')
-    ap.add_argument('--alat', type=float, default=None, help='커브 감속 횡가속 한계(실차 기본 1.2, 시뮬 2.2)')
+    ap.add_argument('--alat', type=float, default=None, help='커브 감속 횡가속 한계(기본 2.2, 1.2 = 급커브 감속)')
     ap.add_argument('--lite', action='store_true', help='계산 줄이기(Jetson Nano): 정거장 12개, 횡후보 0.12 m, 능선 3')
     ap.add_argument('--no-lite', action='store_true', help='실차 프로파일이 lite 를 기본으로 켜도(planner.lite) 끈다')
     ap.add_argument('--no-learn', action='store_true', help='실차: 주행 중 조향 자동 보정 끄기(보정 파일 값 고정)')
@@ -1382,8 +1382,6 @@ def main():
     global A_LAT
     if a.alat:
         A_LAT = a.alat
-    elif a.robot:
-        A_LAT = 1.2
     LEARN = not a.no_learn
     ALIGN = not a.no_align
     if a.vmax is not None:

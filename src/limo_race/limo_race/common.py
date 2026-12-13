@@ -111,7 +111,7 @@ def load_robot(robot, calib='auto', log=print):
     return prof, cal
 
 
-def configure_driver(rd, prof, vmax, lite=False, slow=False, clear=None, alat=1.2):
+def configure_driver(rd, prof, vmax, lite=False, slow=False, clear=None, alat=2.2):
     """race_driver 모듈 전역값을 실차 프로파일로 설정 (race_driver.py main 의 --robot 처리와 같다)."""
     rd.NO_SLOW = not slow
     if rd.lite_wanted(lite, prof):          # lite: true/false 또는 auto(= 프로파일 planner.lite)
@@ -127,7 +127,7 @@ def configure_driver(rd, prof, vmax, lite=False, slow=False, clear=None, alat=1.
     rd.K_MAX = math.tan(0.9 * float(veh.get('max_steer_center', 0.41))) / rd.WB
     rd.TRACK_RATIO = float(veh.get('track', 0.172)) / (2 * rd.WB)
     rd.M2O_TAU = 0.5
-    if alat and alat > 0:                   # 커브 감속(횡가속 한계). 실차 기본 1.2(시뮬 중간고사 2.2): 조향 지연으로 바깥으로 밀리는 것 줄임
+    if alat and alat > 0:                   # 커브 감속(횡가속 한계). 기본 2.2(1.0 m/s 에선 커브 감속 거의 없음), alat:=1.2 면 급커브 0.84 m/s
         rd.A_LAT = float(alat)
         print(f'[커브 감속] 횡가속 {rd.A_LAT:.1f} m/s²', flush=True)
     if clear and clear > 0:                 # 레이스라인 벽 여유와 같은 값(플래너가 다시 바깥으로 밀어내지 않게)

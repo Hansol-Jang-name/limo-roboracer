@@ -35,7 +35,7 @@ from limo_race.tools import ros_params
 
 DEF = dict(robot='limo_pro', calib='auto', map='map', vmax='1.0', sim='false', own_odom='false', viz='true',
            lite='auto', slow='false', global_only='false', skip_mapping='false', skip_raceline='false',
-           ctl='', log='', learn='true', prep='false', clear='0.30', kmax='1.25')
+           ctl='', log='', learn='true', prep='false', clear='0.30', kmax='1.25', alat='1.2')
 KEYS = queue.Queue()            # '' (Enter), 'y', 'r', 'q'
 QUIT = threading.Event()
 READY = threading.Event()
@@ -341,7 +341,7 @@ def _main():
             KEYS.get_nowait()
         READY.clear()
         rc = start(['ros2', 'launch', 'limo_race', 'race.launch.py', 'viz:=false']
-                   + arg('robot', 'calib', 'map', 'vmax', 'sim', 'own_odom', 'lite', 'slow', 'global_only', 'learn', 'clear'))
+                   + arg('robot', 'calib', 'map', 'vmax', 'sim', 'own_odom', 'lite', 'slow', 'global_only', 'learn', 'clear', 'alat'))
         procs = [rc]
         if os.path.exists(base + '_traj.csv'):
             say('주행 준비 중... READY 뜨면 Enter = 출발   (r Enter = 재위치, Ctrl+C = 정지)')

@@ -654,3 +654,14 @@ Jetson Nano 계획 시간, LIMO1 실제 라이다 사양(공개 저장소 값과
   덕트 반대편+상자: 점대칭 트랙이라 대칭 위치로 확정됐지만 경로 모양이 같아 무접촉 주행(랩 계수만 어긋남).
   SWB 90°(덕트를 정면으로 보게 돌림)·180°(반대 방향): 위치는 0.7 s 에 정확히 재확정, 재출발 후 회전반경 때문에 덕트 접촉 → 탈출 후 완주(66~67 s).
   → **돌려 놓을 때는 통로와 나란히, 원래 주행 방향으로**(레이스라인 방향은 처음 출발 방향 유지 = 역주행 방지).
+
+## 2026-12-13 마지막 실습 — 제공 지도 방식 실차 성공 (exam 66b9308)
+- 순서(로봇 키보드, 터미널 1 = 주행, 터미널 2 = RViz):
+  1. `curl -skL https://raw.githubusercontent.com/tjdalsrb0428-cloud/limo-roboracer/exam/scripts/real/go.sh | bash` (sudo wego)
+  2. `~/Documents/race map p1` → 조종기(SWB 가운데) 한 바퀴 → 출발점 근처 정지 → Enter → `[run] 제공 지도 흉내 … p1g.yaml` 뜨고 프롬프트 복귀 = 끝
+  3. 매핑 끝 자리와 다른 곳에 달릴 방향으로 놓고 `~/Documents/race given p1g fresh` (fresh = pgm/yaml 만으로 레이스라인 새로 생성 = 시험 조건, Jetson 에서 `[QP]` 줄 반복 1~3분)
+  4. 터미널 2 `~/Documents/race rviz` → 라이다 점이 벽과 겹치는지 확인(틀리면 2D Pose Estimate) → RViz 닫기
+  5. 터미널 1 에 READY → SWB 위 → 터미널 1 에서 Enter → 출발 성공. 끝은 Ctrl+C(요약).
+- 다시 실행하면 `드라이버 이미 켜져 있음` 은 정상. fresh 없이 `race given p1g` 면 레이스라인 재사용(바로 READY).
+- `race rviz` 추가(66b9308): 로봇 호스트 rviz2 + config/rviz/real.rviz, 도메인 0·localhost 고정. 2D Pose 는 자동 찾기 중이든 확정 뒤든 항상 우선(차를 옮기면 다시 찍기).
+- 노트북 go.sh 시험: ARM64 이미지를 qemu 로 돌리면 DDS 통신이 안 돼 prep 이 멈춘다(노트북 한정, go.sh 는 경고 후 끝까지 진행). x86 시뮬 컨테이너에서 pgm+yaml 만 지도 prep 5.8 s, 재실행 0.15 s 재사용, 지도 바뀌면 재생성 확인.

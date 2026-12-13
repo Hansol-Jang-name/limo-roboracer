@@ -146,7 +146,8 @@ class LocalPlanner(RaceBase):
         return ok
 
     def start_reverse(self, tnow, pref):
-        super().start_reverse(tnow, pref)
+        if super().start_reverse(tnow, pref) is False:     # 안전 모드: 후진 경로가 막혀 있으면 후진하지 않음
+            return
         self.send_plan(RacePlan.REVERSE)
 
     # ---------- controller 이벤트 ----------

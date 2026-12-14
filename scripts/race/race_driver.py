@@ -120,7 +120,7 @@ PERSIST_R = 0.06        # 가는 물체: 이웃이 적어도 직전 스캔 같�
 def set_body(prof):
     """실차 프로파일(차 길이·폭 + 범퍼)로 차체 원 모델과 기준 거리를 다시 계산한다.
     차체 = base_link 기준 x ∈ [-L/2, L/2 + 범퍼앞], 반폭 W/2 + 범퍼옆 → 진행방향 원 5개로 덮는다.
-    기준 거리는 시뮬 값(반경 0.1325: C_HARD +0.0325, C_TIGHT +0.0095, C_START -0.0125)과 같은 여유를 유지한다."""
+    기준 거리: C_HARD = 반경 +0.0525(겉면 여유 약 5 cm, 2026-12-15 3 cm 에서 올림), C_TIGHT +0.0095(빠듯한 곳 약 1 cm), C_START -0.0125."""
     global BODY_OFF, C_HARD, C_TIGHT, C_START, BODY_FRONT, BODY_REAR
     v = prof['vehicle']
     L, W = float(v['length']), float(v['width'])
@@ -131,7 +131,7 @@ def set_body(prof):
     s = (xf - xr) / n
     r = math.hypot(hw, s / 2)
     BODY_OFF = tuple(float(round(xr + s / 2 + s * i, 4)) for i in range(n))
-    C_HARD = round(r + 0.0325, 4)
+    C_HARD = round(r + 0.0525, 4)
     C_TIGHT = round(r + 0.0095, 4)
     C_START = round(r - 0.0125, 4)
     BODY_FRONT = xf + 0.04
@@ -1354,6 +1354,7 @@ def main():
     ap.add_argument('--slow', action='store_true', help='좁은 곳 감속 켬(예전 기본 동작)')
     ap.add_argument('--robot', default=None, help='실차 모드: limo1 | limo_pro (프로파일). 위치는 localizer.py의 TF map→odom')
     ap.add_argument('--calib', default=None, help='로봇별 보정 yaml')
+    ap.add_argument('--steer', type=float, default=0.0, help='실차: 조향 배율 직접 지정(보정 파일 steer_scale 대신, 작을수록 더 꺾음)')
     ap.add_argument('--sim', action='store_true', help='--robot 과 함께: 시뮬 시간 사용(실차 흉내 시뮬)')
     ap.add_argument('--vmax', type=float, default=None, help='최고 속도 m/s (첫 실차 시험은 0.3~0.5)')
     ap.add_argument('--clear', type=float, default=None, help='벽 여유(레이스라인 raceline.py --clear 와 같은 값, 기본 0.30)')
@@ -1389,6 +1390,9 @@ def main():
     if a.robot:
         from robot_profile import load_profile
         PROF = load_profile(a.robot, a.calib)
+        if a.steer > 0:
+            PROF.setdefault('calib', {})['steer_scale'] = a.steer
+            print(f'[조향 배율] {a.steer:.3f} (직접 지정)', flush=True)
     if (a.lite or lite_wanted('auto', PROF)) and not a.no_lite:
         set_lite()
         print(f'[lite] 정거장 {N_ST}개({N_ST * DS_ST:.1f} m), 횡후보 {len(OFFS)}개, 능선 {N_RIDGE}', flush=True)

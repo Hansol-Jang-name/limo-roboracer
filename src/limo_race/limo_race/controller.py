@@ -30,7 +30,7 @@ from limo_race.planner_base import RaceBase, rd, stop_tf, wait_map_line
 
 from robot_profile import CmdSender  # noqa: E402
 
-PARAMS = dict(robot='limo_pro', calib='auto', sim=False, vmax=1.0, go=False, learn=True, alat=2.2)
+PARAMS = dict(robot='limo_pro', calib='auto', sim=False, vmax=1.0, go=False, learn=True, alat=2.2, steer=0.0)
 HOLD_T = 5.0            # 막힘을 알린 뒤 planner 응답(후진/탈출 경로)을 기다리며 정지하는 최대 시간
 
 
@@ -195,6 +195,9 @@ def main():
     signal.signal(signal.SIGTERM, _interrupt)       # launch 가 SIGTERM 으로 올려 보내도 정지 명령은 보낸다
     prm = common.read_params(PARAMS)
     prof, _ = common.load_robot(prm['robot'], prm['calib'], log=lambda s: print('[controller] ' + s, flush=True))
+    if prm['steer'] > 0:                # steer:=0.68 처럼 조향 배율 직접 지정(작을수록 더 꺾음)
+        prof.setdefault('calib', {})['steer_scale'] = float(prm['steer'])
+        print(f'[controller] [조향 배율] {prm["steer"]:.3f} (직접 지정)', flush=True)
     common.configure_driver(rd, prof, prm['vmax'], alat=prm['alat'])
     node = None
     try:

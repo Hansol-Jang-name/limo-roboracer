@@ -140,7 +140,9 @@ class Localizer(Node):
         self.last_odom = None
         if self.mode == 'search':
             self.mode = 'hold'
-            print('[위치] 수동 지정(2D Pose Estimate) 사용 → 자동 찾기 멈춤', flush=True)
+            print('[위치 OK] 수동 지정 완료 (2D Pose Estimate) → 자동 찾기 멈춤', flush=True)
+        else:
+            print('[위치 OK] 수동 지정 완료 (2D Pose Estimate)', flush=True)
         self.found = True
 
     def send_ok(self, force=False):

@@ -38,6 +38,8 @@ def main(path):
             race = x.split('] ', 1)[-1].strip().removeprefix('레이스라인:').strip()
         elif '[위치] 확정' in x or '[위치] 후보 ' in x or '[위치] 애매' in x:
             loc.append(x.split('[위치]')[1].strip())
+        elif '[위치 OK] 수동 지정' in x:
+            loc.append('수동 지정(2D Pose)')
         if '[정지] 조종기' in x and 'controller' in x:
             n_pause += 1
         if '[재출발]' in x and 'controller' in x:

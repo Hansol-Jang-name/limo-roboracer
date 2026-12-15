@@ -30,7 +30,7 @@ from limo_race.planner_base import RaceBase, rd, stop_tf, wait_map_line
 
 from robot_profile import CmdSender  # noqa: E402
 
-PARAMS = dict(robot='limo_pro', calib='auto', sim=False, vmax=1.0, go=False, learn=True, alat=2.2, steer=0.0)
+PARAMS = dict(robot='limo_pro', calib='auto', sim=False, vmax=1.0, go=False, learn=False, alat=2.2, steer=0.0)
 HOLD_T = 5.0            # 막힘을 알린 뒤 planner 응답(후진/탈출 경로)을 기다리며 정지하는 최대 시간
 
 

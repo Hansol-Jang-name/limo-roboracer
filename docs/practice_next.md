@@ -90,7 +90,7 @@ bash /media/wego/MINGYU/go.sh dev-run        # USB 없으면: ~/Documents/race o
 |---|---|---|---|
 | 5-a | 레이스라인 다시 만들기 | `~/Documents/race skip skip_raceline:=false` | 길이·곡률을 4-1 과 비교(곡률 1.25 근처면 좋음) |
 | 5-b | 조향 자동 보정 1.0 m/s 3바퀴 | `~/Documents/race skip` | `[조향 자동보정] 배율 __, 0점 __` (5 s 마다), LAP, o — 4-b 와 비교 |
-| 5-c | 자동 보정 끔 | `~/Documents/race skip learn:=false` | 5-b 와 비교 |
+| 5-c | 자동 보정 켬(기본 끔) | `~/Documents/race skip learn:=true` | 5-b 와 비교 |
 | 5-d | 위치 경고 | 주행 중 정지(Ctrl+C) → 차를 손으로 1 m 옮김 → `race skip` → Enter | `위치 불확실` 경고가 뜨는지 → Ctrl+C → 출발 위치에 놓고 `race skip` → READY 에서 `r` Enter → 출발 |
 | 5-e | 새 매핑 | `~/Documents/race t2` (지도 이름 t2) | 매핑 끝을 일부러 섬 끝 옆에서 → 레이스라인이 실패 없이 나오는지 |
 - 5-b 의 배율이 0.6~0.9, 0점이 ±0.03 안이면 정상(11-18 측정: 배율 0.725, 0점 −0.0065).

@@ -66,7 +66,7 @@ ros2 run limo_race bringup robot:=limo_pro map:=NAME vmax:=0.5
 | vmax | 1.0 | 최고 속도 m/s |
 | own_odom | false | true = odom_tf 노드 실행(로봇 EKF 가 odom→base_link TF 를 안 낼 때만) |
 | viz | true | 노트북 RViz 중계(viz_relay) |
-| lite / slow / global_only | false | 계산 줄이기 / 좁은 곳 감속 / 회피 없이 레이스라인만 |
+| lite / slow / global_only | auto / true / false | 계산 줄이기 / 좁은 곳 감속 / 회피 없이 레이스라인만 |
 | sim | false | 시뮬(use_sim_time) |
 
 노드 하나만: `ros2 run limo_race <노드> --ros-args -p robot:=limo_pro -p map:=NAME ...`

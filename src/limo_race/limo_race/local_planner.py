@@ -1,6 +1,6 @@
 """local_planner: 장애물 인식 + local path 노드 (race_driver 의 Frenet lattice 알고리즘).
 
-  ros2 run limo_race local_planner --ros-args -p robot:=limo_pro [-p vmax:=0.5 -p lite:=auto -p slow:=false -p global_only:=false -p sim:=true]
+  ros2 run limo_race local_planner --ros-args -p robot:=limo_pro [-p vmax:=0.5 -p lite:=auto -p slow:=true -p global_only:=false -p sim:=true]
 
 입력: /map·/map_traj(map_server), /race/raceline(global_path), /scan, /odom, TF map→odom(localizer)·odom→base_link,
       /race/go(출발), /race/control_event(controller 가 알리는 막힘·탈출 결과)
@@ -27,7 +27,7 @@ from limo_race.planner_base import RaceBase, cleanup, rd, stop_tf, wait_map_line
 
 from raceline import GridMap  # noqa: E402
 
-PARAMS = dict(robot='limo_pro', calib='auto', sim=False, vmax=1.0, lite='auto', slow=False, global_only=False, clear=0.22, alat=2.2)
+PARAMS = dict(robot='limo_pro', calib='auto', sim=False, vmax=1.0, lite='auto', slow=True, global_only=False, clear=0.30, alat=2.2)
 MAN_TIMEOUT = 30.0      # controller 가 탈출 결과를 안 알려 오면 이 시간 뒤 해제
 
 

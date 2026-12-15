@@ -1,6 +1,6 @@
 """raceline_generator: 지도 → 레이스라인(global path) 생성 노드.
 
-  ros2 run limo_race raceline_generator --ros-args -p map:=NAME [-p clear:=0.22 -p kmax:=1.7 -p stay:=true]
+  ros2 run limo_race raceline_generator --ros-args -p map:=NAME [-p clear:=0.30 -p kmax:=1.25 -p stay:=true]
 
 /map + /map_traj(map_server 또는 mapper 최종 지도)를 받아 raceline.py 알고리즘으로 계산
 → maps/real/NAME_raceline.csv(+ .png 오버레이) 저장, /race/raceline(Path, 파란 선) 발행.
@@ -20,7 +20,7 @@ from limo_race import common
 
 import raceline  # noqa: E402
 
-PARAMS = dict(map='map', clear=0.22, kmax=1.7, astar=False, stay=True, start=[0.0])
+PARAMS = dict(map='map', clear=0.30, kmax=1.25, astar=False, stay=True, start=[0.0])
 
 
 class RacelineGenerator(Node):

@@ -97,7 +97,7 @@ W_SIDE = 30.0
 OBS_RANGE = 5.5
 WALL_TOL = 0.22         # 정적맵 벽에서 이 이상 떨어진 스캔점 = 장애물
 OBS_MEM = 3.0
-LEARN = True            # 실차: 주행 중 조향 자동 보정(robot_profile.SteerLearner), --no-learn 으로 끔
+LEARN = False           # 실차: 주행 중 조향 자동 보정(robot_profile.SteerLearner), --learn 으로 켬
 ALIGN = True            # 출발 전 레이스라인을 차 위치·방향에 맞춤(출발 위치 아무 곳), --no-align 으로 끔
 MANUAL_MODES = (3,)     # 실차 /limo_status control_mode 중 조종기 모드(SWB 가운데) 값 = E-stop.
                         # 실측: 0 대기, 1 코드 명령 중, 3 조종기(11-18·12-02). 바뀔 때마다 로그로 남김
@@ -120,7 +120,7 @@ PERSIST_R = 0.06        # 가는 물체: 이웃이 적어도 직전 스캔 같�
 def set_body(prof):
     """실차 프로파일(차 길이·폭 + 범퍼)로 차체 원 모델과 기준 거리를 다시 계산한다.
     차체 = base_link 기준 x ∈ [-L/2, L/2 + 범퍼앞], 반폭 W/2 + 범퍼옆 → 진행방향 원 5개로 덮는다.
-    기준 거리: C_HARD = 반경 +0.0525(겉면 여유 약 5 cm, 2026-12-15 3 cm 에서 올림), C_TIGHT +0.0095(빠듯한 곳 약 1 cm), C_START -0.0125."""
+    기준 거리: C_HARD = 반경 +0.0325(겉면 여유 약 3 cm. 5 cm 로 올렸다가 실차 연습 중 되돌림), C_TIGHT +0.0095(빠듯한 곳 약 1 cm), C_START -0.0125."""
     global BODY_OFF, C_HARD, C_TIGHT, C_START, BODY_FRONT, BODY_REAR
     v = prof['vehicle']
     L, W = float(v['length']), float(v['width'])
@@ -131,7 +131,7 @@ def set_body(prof):
     s = (xf - xr) / n
     r = math.hypot(hw, s / 2)
     BODY_OFF = tuple(float(round(xr + s / 2 + s * i, 4)) for i in range(n))
-    C_HARD = round(r + 0.0525, 4)
+    C_HARD = round(r + 0.0325, 4)
     C_TIGHT = round(r + 0.0095, 4)
     C_START = round(r - 0.0125, 4)
     BODY_FRONT = xf + 0.04
@@ -1351,7 +1351,8 @@ def main():
     ap.add_argument('--go', action='store_true', help='대기 없이 바로 출발(테스트용)')
     ap.add_argument('--enter', action='store_true', help='엔터로 출발(exam.py 통합 실행용)')
     ap.add_argument('--odom', action='store_true', help='(호환용) --init 없으면 항상 odom 모드')
-    ap.add_argument('--slow', action='store_true', help='좁은 곳 감속 켬(예전 기본 동작)')
+    ap.add_argument('--slow', action='store_true', help='좁은 곳 감속 켬(예전 기본 동작. --robot 실차는 기본 켬)')
+    ap.add_argument('--no-slow', action='store_true', help='실차: 좁은 곳 감속 끔')
     ap.add_argument('--robot', default=None, help='실차 모드: limo1 | limo_pro (프로파일). 위치는 localizer.py의 TF map→odom')
     ap.add_argument('--calib', default=None, help='로봇별 보정 yaml')
     ap.add_argument('--steer', type=float, default=0.0, help='실차: 조향 배율 직접 지정(보정 파일 steer_scale 대신, 작을수록 더 꺾음)')
@@ -1361,13 +1362,14 @@ def main():
     ap.add_argument('--alat', type=float, default=None, help='커브 감속 횡가속 한계(기본 2.2, 1.2 = 급커브 감속)')
     ap.add_argument('--lite', action='store_true', help='계산 줄이기(Jetson Nano): 정거장 12개, 횡후보 0.12 m, 능선 3')
     ap.add_argument('--no-lite', action='store_true', help='실차 프로파일이 lite 를 기본으로 켜도(planner.lite) 끈다')
-    ap.add_argument('--no-learn', action='store_true', help='실차: 주행 중 조향 자동 보정 끄기(보정 파일 값 고정)')
+    ap.add_argument('--learn', action='store_true', help='실차: 주행 중 조향 자동 보정 켜기(기본 끔 = 보정 파일 값 고정)')
+    ap.add_argument('--no-learn', action='store_true', help='실차: 조향 자동 보정 끄기(지금은 기본값)')
     ap.add_argument('--no-align', action='store_true', help='출발 전 레이스라인을 차 위치·방향에 맞추지 않음')
     ap.add_argument('--global-only', action='store_true',
                     help='local planner 끔: 레이스라인만 추종(장애물 회피 없음, Q1 장애물 없는 맵 전용)')
     a = ap.parse_args()
     global NO_SLOW
-    NO_SLOW = not a.slow
+    NO_SLOW = a.no_slow or not (a.slow or a.robot)
     stem = os.path.splitext(a.map)[0]
     if a.line is None:
         a.line = stem + '_raceline.csv'
@@ -1379,11 +1381,11 @@ def main():
     if a.clear:
         C_SOFT = a.clear
     elif a.robot:
-        C_SOFT = 0.22                                   # 실차 기본(레이스라인 clear 0.22 와 같게)
+        C_SOFT = 0.30                                   # 실차 기본(레이스라인 clear 0.30 과 같게)
     global A_LAT
     if a.alat:
         A_LAT = a.alat
-    LEARN = not a.no_learn
+    LEARN = a.learn and not a.no_learn
     ALIGN = not a.no_align
     if a.vmax is not None:
         V_MAX = a.vmax

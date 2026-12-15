@@ -58,7 +58,7 @@ curl -skL https://raw.githubusercontent.com/Hansol-Jang-name/limo-roboracer/exam
 ```bash
 ~/Documents/race given p1g fresh          # 지도만으로 레이스라인 생성(시험 조건). 열린 방은 불안정할 수 있음
 ~/Documents/race given p1g 0.7            # 속도
-~/Documents/race given p1g learn:=false   # 조향 자동보정 끔
+~/Documents/race given p1g learn:=true    # 조향 자동보정 켬(기본 끔)
 ~/Documents/race given p1g calib:=none    # 저장된 보정값(11-18 로봇) 안 씀
 ~/Documents/race given p1g lite:=false    # 계획 계산 줄이기 끔
 ~/Documents/race log                      # 마지막 주행 요약 다시 보기

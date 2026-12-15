@@ -14,7 +14,7 @@
   2) global path(map_server + raceline_generator) 생성·저장 (자동)
   3) 주행(race.launch) READY → Enter (또는 다른 터미널에서 ros2 run limo_race go) → 출발
 로그: 화면 출력 전체를 maps/real/logs/NAME_날짜_시각.log 에도 저장(log:=경로 로 지정 가능).
-인자(launch 와 같다): calib:=auto  sim:=false  own_odom:=false  viz:=true  lite:=auto  slow:=false  global_only:=false
+인자(launch 와 같다): calib:=auto  sim:=false  own_odom:=false  viz:=true  lite:=auto  slow:=true  global_only:=false
       skip_mapping:=true (이미 저장한 NAME 지도로 2)부터)   skip_raceline:=true (NAME_raceline.csv 있으면 3)부터)
       ctl:=파일 (키를 이 FIFO 에서도 받는다 — run.sh 용)
       prep:=true (레이스라인까지만 만들고 끝 — 경기 전 미리 생성, run.sh prep)
@@ -34,8 +34,8 @@ from limo_race import common
 from limo_race.tools import ros_params
 
 DEF = dict(robot='limo_pro', calib='auto', map='map', vmax='1.0', sim='false', own_odom='false', viz='true',
-           lite='auto', slow='false', global_only='false', skip_mapping='false', skip_raceline='false',
-           ctl='', log='', learn='true', prep='false', clear='0.22', kmax='1.7', alat='2.2', steer='0')
+           lite='auto', slow='true', global_only='false', skip_mapping='false', skip_raceline='false',
+           ctl='', log='', learn='false', prep='false', clear='0.30', kmax='1.25', alat='2.2', steer='0')
 KEYS = queue.Queue()            # '' (Enter), 'y', 'r', 'q'
 QUIT = threading.Event()
 READY = threading.Event()

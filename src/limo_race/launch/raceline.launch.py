@@ -2,7 +2,7 @@
 
   ros2 launch limo_race raceline.launch.py map:=NAME
   → maps/real/NAME_raceline.csv(.png) 저장, RViz 에 지도 + 파란 선. 확인 후 Ctrl+C
-인자: clear:=0.22(벽 여유)  kmax:=1.7(곡률 한도)  stay:=true(false 면 저장 후 생성 노드 종료)
+인자: clear:=0.30(벽 여유)  kmax:=1.25(곡률 한도)  stay:=true(false 면 저장 후 생성 노드 종료)
 """
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument
@@ -13,8 +13,8 @@ from launch_ros.parameter_descriptions import ParameterValue as V
 
 def generate_launch_description():
     args = [DeclareLaunchArgument('map', default_value='map'),
-            DeclareLaunchArgument('clear', default_value='0.22'),
-            DeclareLaunchArgument('kmax', default_value='1.7'),
+            DeclareLaunchArgument('clear', default_value='0.30'),
+            DeclareLaunchArgument('kmax', default_value='1.25'),
             DeclareLaunchArgument('stay', default_value='true')]
     m = {'map': V(C('map'), value_type=str)}
     return LaunchDescription(args + [

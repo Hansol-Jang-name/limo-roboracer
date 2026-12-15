@@ -251,11 +251,7 @@ class Race(Node):
         self.man = None            # Hybrid A* 탈출 기동 상태
         self.blocked_t = None
         self.obs = []              # (t, Nx2 points in map)
-        self.cand_hist = []        # (t, Nx2) 움직임 판정용 최근 장애물 후보점
-        self.mov_tracks = []       # [t, 중심, 확인됨, 마지막으로 움직인 t]
-        self.mov_pts = (-99.0, np.zeros((0, 2)))
-        self.mov_bar = (-99.0, np.zeros((0, 2)))
-        self.mov_block_t = -99.0
+        self.init_moving()
         self.virt = []             # (만료 t, Nx2) 막혀서 못 움직인 쪽 가상 장애물(붙은 물체는 라이다 최소거리 안이라 안 보임)
         self.idx = None            # 레이스라인 진행 인덱스
         self.plan = None           # dict(P, v, s_abs, o)
@@ -609,9 +605,22 @@ class Race(Node):
         self.obs = [o for o in self.obs if tnow - o[0] < OBS_MEM]
 
     # ---------- 움직이는 물체(상대 차) ----------
+    def init_moving(self):
+        """움직이는 차 인식 상태. ROS2 local_planner 는 Race.__init__ 을 안 부르므로 거기서도 호출한다."""
+        self.cand_hist = []        # (t, Nx2) 움직임 판정용 최근 장애물 후보점
+        self.mov_tracks = []       # [t, 중심, 확인됨, 마지막으로 움직인 t]
+        self.mov_pts = (-99.0, np.zeros((0, 2)))
+        self.mov_bar = (-99.0, np.zeros((0, 2)))
+        self.mov_block_t = -99.0
+
+    def _ensure_moving(self):
+        if not hasattr(self, 'cand_hist'):
+            self.init_moving()
+
     def split_moving(self, P, tnow):
         """P(정적맵 밖 장애물 점) → 멈춘 점만 반환. 움직이는 덩어리는 3 s 기억에서 빼고(꼬리 방지),
         레이스라인 앞쪽에 있으면 그 뒤에 트랙 폭 전체 가상 벽 → 추월하지 않고 따라간다."""
+        self._ensure_moving()
         hist = self.cand_hist
         self.cand_hist = [h for h in hist if tnow - h[0] < MOV_OLD[1]] + [(tnow, P)]
         if not SAFE or len(P) < MOV_MIN_PTS or getattr(self, "R", None) is None or getattr(self, "T", None) is None:
@@ -728,6 +737,7 @@ class Race(Node):
         return v2
 
     def following(self):
+        self._ensure_moving()
         return SAFE and self.now() - self.mov_block_t < 1.5
 
     # ---------- 레이스라인 투영 ----------
@@ -766,6 +776,7 @@ class Race(Node):
         tv = self.now()
         self.virt = [v for v in self.virt if v[0] > tv]
         pts += [v[1] for v in self.virt]
+        self._ensure_moving()
         for tm, q in (self.mov_pts, self.mov_bar):
             if tv - tm < MOV_KEEP and len(q):
                 pts.append(q)

@@ -79,6 +79,7 @@ class LocalPlanner(RaceBase):
         self.recover_until = 0.0
         self.recover_steer = 0.0
         self.raw = []
+        self.init_moving()                       # 안전 모드: 움직이는 차 인식 상태(race_driver.Race.init_moving)
         self.raw_dt = None
         self.tight_static = False
         self.create_timer(0.1, self.plan_step, callback_group=cg_plan)

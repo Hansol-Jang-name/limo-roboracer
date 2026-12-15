@@ -66,20 +66,12 @@ DO_MAX = 0.28           # 정거장당 최대 횡변화
 N_RIDGE = 6             # 정거장별 추가 노드(clearance 능선=틈 중앙) 수
 # 차체(바퀴 포함 0.33x0.26)를 진행방향 5개 원(반경 0.1325)으로 근사
 BODY_OFF = (-0.12, -0.06, 0.0, 0.06, 0.12)
-SAFE = True             # 안전 우선: 여유 확대·감속 켬·움직이는 차 추월 금지(따라가기)·검사 실패 시 후진 안 함
-SAFE_MARGIN = 0.075     # 안전 모드 기본 여유(차체 원 → 벽·장애물), 이전 0.0325
-SAFE_TIGHT = 0.045      # 안전 모드 막혔을 때 빠듯한 여유, 이전 0.0095
-HALF_W = 0.12           # 차 반폭(범퍼 포함). set_body 가 갱신
-GUARD_M = 0.04          # 마지막 안전장치: 경로에서 반폭+이 거리 안의 라이다 점(벽 포함) 옆은 천천히(V_CREEP)
-GUARD_STOP = 0.01       # 반폭+이 거리 안이면 닿음 → 그 앞에서 멈출 수 있게
-V_CREEP = 0.3           # 아슬아슬한 곳(반폭+1~4 cm) 통과 속도
-GUARD_LEN = 2.5         # 안전장치가 보는 경로 길이(m)
-C_HARD = 0.2075         # 원 중심-장애물 최소거리(반경 0.1325 + SAFE_MARGIN)
-C_TIGHT = 0.1775        # 막혔을 때만: 빠듯한 기준(반경 0.1325 + SAFE_TIGHT), 저속
+C_HARD = 0.165          # 원 중심-장애물 최소거리(반경 0.1325 + 여유 3cm)
+C_TIGHT = 0.142         # 막혔을 때만: 0.35m 틈 통과용 빠듯한 기준(여유 1cm)
 V_TIGHT = 0.2           # 빠듯한 기준 경로 속도 상한
 TIGHT_PAD = 1.6         # 빠듯한 구간 앞뒤 저속 여유(m)
 V_BLOCKED = 0.5         # 앞이 막혀 보일 때 속도 상한
-NO_SLOW = not SAFE      # 안전 모드: 여유 기반 감속·TIGHT 저속 켬(좁은 곳은 천천히)
+NO_SLOW = True          # 기본: 여유 기반 감속·TIGHT 저속 끔(곡률 제한·막힘 정지는 유지). --slow 로 켬
 C_START = 0.12          # 현재 위치 근처(첫 구간 앞부분)는 완화: 이미 가까워도 빠져나갈 경로 허용
 DYN_RES = 0.025
 STATIC_BIAS = 0.03      # 점유격자 셀중심 거리 -> 실제 벽면 거리 보정
@@ -122,36 +114,25 @@ BODY_FRONT = 0.27       # base_link → 차 앞면(범퍼 포함) 거리 + 0.04 
 BODY_REAR = 0.27        # base_link → 차 뒷면 거리 + 0.04
 SCAN_TF_LAG = 0.1       # 스캔 시각 TF 가 없으면 이 시간 이내 최신 TF 사용(실차 EKF TF 지연, 12-02 반응 지연 후보)
 OBS_LAT_MAX = 2.1       # 레이스라인에서 옆으로 이보다 먼 점은 장애물에서 제외(횡후보 ±1.6 + 차체 + 여유 0.45 밖 = 계획에 무관)
-# 움직이는 물체(상대 차) 인식 → 앞에 있으면 추월하지 않고 따라간다(가상 벽)
-MOV_OLD = (0.3, 0.8)    # 비교할 과거 스캔 나이 범위(s)
-MOV_MATCH_R = 0.08      # 과거 점과 이 거리 안이면 '그대로 있는 점'
-MOV_FRAC = 0.3          # 덩어리 점 중 그대로 있는 비율이 이보다 작고
-MOV_SHIFT = 0.12        # 덩어리 중심이 진행 방향으로 이만큼 이상 옮겨졌으면 움직이는 것
-MOV_MIN_PTS = 4
-MOV_MAX_EXT = 0.8       # 이보다 큰 덩어리는 차가 아님
-MOV_STICKY = 20.0       # 한 번 움직인 것으로 확인된 물체는 이 시간 동안 멈춰 있어도 차로 취급(추월 금지)
-MOV_GAP = 0.35          # 앞 차 뒷면에서 이만큼 앞에 가상 벽(+ STOP_MARGIN·차 앞면 → 차간 약 0.9 m 이상)
-MOV_KEEP = 0.4          # 가상 벽·움직이는 점 유지 시간(s)
 PERSIST_R = 0.06        # 가는 물체: 이웃이 적어도 직전 스캔 같은 자리(이 거리 이내)에 점이 있었으면 인정
 
 
 def set_body(prof):
     """실차 프로파일(차 길이·폭 + 범퍼)로 차체 원 모델과 기준 거리를 다시 계산한다.
     차체 = base_link 기준 x ∈ [-L/2, L/2 + 범퍼앞], 반폭 W/2 + 범퍼옆 → 진행방향 원 5개로 덮는다.
-    기준 거리: SAFE 면 C_HARD = 반경 +SAFE_MARGIN(7.5 cm), C_TIGHT +SAFE_TIGHT(4.5 cm). 아니면 형 기본 +0.0525(5 cm)/+0.0095, C_START -0.0125."""
-    global BODY_OFF, C_HARD, C_TIGHT, C_START, BODY_FRONT, BODY_REAR, HALF_W
+    기준 거리: C_HARD = 반경 +0.0525(겉면 여유 약 5 cm, 2026-12-15 3 cm 에서 올림), C_TIGHT +0.0095(빠듯한 곳 약 1 cm), C_START -0.0125."""
+    global BODY_OFF, C_HARD, C_TIGHT, C_START, BODY_FRONT, BODY_REAR
     v = prof['vehicle']
     L, W = float(v['length']), float(v['width'])
     xr = -L / 2
     xf = L / 2 + float(v.get('bumper_front', 0.0))
     hw = W / 2 + float(v.get('bumper_side', 0.0))
-    HALF_W = hw
     n = 5
     s = (xf - xr) / n
     r = math.hypot(hw, s / 2)
     BODY_OFF = tuple(float(round(xr + s / 2 + s * i, 4)) for i in range(n))
-    C_HARD = round(r + (SAFE_MARGIN if SAFE else 0.0525), 4)
-    C_TIGHT = round(r + (SAFE_TIGHT if SAFE else 0.0095), 4)
+    C_HARD = round(r + 0.0525, 4)
+    C_TIGHT = round(r + 0.0095, 4)
     C_START = round(r - 0.0125, 4)
     BODY_FRONT = xf + 0.04
     BODY_REAR = -xr + 0.04
@@ -251,7 +232,6 @@ class Race(Node):
         self.man = None            # Hybrid A* 탈출 기동 상태
         self.blocked_t = None
         self.obs = []              # (t, Nx2 points in map)
-        self.init_moving()
         self.virt = []             # (만료 t, Nx2) 막혀서 못 움직인 쪽 가상 장애물(붙은 물체는 라이다 최소거리 안이라 안 보임)
         self.idx = None            # 레이스라인 진행 인덱스
         self.plan = None           # dict(P, v, s_abs, o)
@@ -600,145 +580,8 @@ class Race(Node):
         tnow = self.now()
         if DEBUG and int(tnow) % 3 == 0 and len(P):
             np.save(f'.sim_tmp/obsd_{int(tnow)}.npy', np.vstack([[lx, ly], P]))
-        P = self.split_moving(P, tnow)
         self.obs.append((tnow, P))
         self.obs = [o for o in self.obs if tnow - o[0] < OBS_MEM]
-
-    # ---------- 움직이는 물체(상대 차) ----------
-    def init_moving(self):
-        """움직이는 차 인식 상태. ROS2 local_planner 는 Race.__init__ 을 안 부르므로 거기서도 호출한다."""
-        self.cand_hist = []        # (t, Nx2) 움직임 판정용 최근 장애물 후보점
-        self.mov_tracks = []       # [t, 중심, 확인됨, 마지막으로 움직인 t]
-        self.mov_pts = (-99.0, np.zeros((0, 2)))
-        self.mov_bar = (-99.0, np.zeros((0, 2)))
-        self.mov_block_t = -99.0
-
-    def _ensure_moving(self):
-        if not hasattr(self, 'cand_hist'):
-            self.init_moving()
-
-    def split_moving(self, P, tnow):
-        """P(정적맵 밖 장애물 점) → 멈춘 점만 반환. 움직이는 덩어리는 3 s 기억에서 빼고(꼬리 방지),
-        레이스라인 앞쪽에 있으면 그 뒤에 트랙 폭 전체 가상 벽 → 추월하지 않고 따라간다."""
-        self._ensure_moving()
-        hist = self.cand_hist
-        self.cand_hist = [h for h in hist if tnow - h[0] < MOV_OLD[1]] + [(tnow, P)]
-        if not SAFE or len(P) < MOV_MIN_PTS or getattr(self, "R", None) is None or getattr(self, "T", None) is None:
-            return P
-        old = [h[1] for h in hist if MOV_OLD[0] <= tnow - h[0] < MOV_OLD[1] and len(h[1])]
-        if not old:
-            return P
-        from scipy.sparse import coo_matrix
-        from scipy.sparse.csgraph import connected_components
-        O = np.vstack(old)
-        ot = cKDTree(O)
-        n = len(P)
-        pr = cKDTree(P).query_pairs(0.12, output_type='ndarray')
-        A = coo_matrix((np.ones(len(pr)), (pr[:, 0], pr[:, 1])), shape=(n, n)) if len(pr) else coo_matrix((n, n))
-        nc, lab = connected_components(A, directed=False)
-        dm = ot.query(P, k=1)[0]
-        if getattr(self, '_rl_id', None) is not id(self.R):
-            self._rl_tree = cKDTree(self.R)
-            self._rl_id = id(self.R)
-        self.mov_tracks = [t for t in self.mov_tracks if tnow - t[3] < MOV_STICKY]
-        mov = np.zeros(n, bool)
-        ahead = []
-        for c in range(nc):
-            k = lab == c
-            if k.sum() < MOV_MIN_PTS:
-                continue
-            Q = P[k]
-            if math.hypot(*(Q.max(0) - Q.min(0))) > MOV_MAX_EXT:
-                continue
-            cen = Q.mean(0)
-            near = ot.query_ball_point(cen, 0.6)
-            moving_now = False
-            if near and (dm[k] < MOV_MATCH_R).mean() < MOV_FRAC:
-                sh = cen - O[near].mean(0)
-                j = int(self._rl_tree.query(cen, k=1)[1])
-                if float(sh @ self.T[j]) > MOV_SHIFT:          # 트랙 진행 방향으로 옮겨감 = 달리는 차
-                    moving_now = True
-            tr = None
-            for t in self.mov_tracks:
-                if math.hypot(*(cen - t[1])) < 0.6:
-                    tr = t
-                    break
-            if moving_now:
-                if tr is None:
-                    self.mov_tracks.append([tnow, cen, False, tnow])
-                    continue                                    # 한 번만으로는 판정하지 않음(가림 등 오인 방지)
-                tr[2] = True
-                tr[3] = tnow
-            if tr is None or not tr[2]:
-                continue
-            tr[0], tr[1] = tnow, cen                            # 확인된 차: 멈춰 있어도 MOV_STICKY 동안 계속 차로 취급
-            mov |= k
-            if self.idx is not None:
-                jj = self._rl_tree.query(Q, k=1)[1]
-                s = ((jj - self.idx) % self.n) * self.ds
-                s = s[s < 0.75 * self.n * self.ds]              # 한 바퀴의 뒤쪽 = 내 뒤
-                if len(s) and s.min() > 0.25:                   # 내 앞(옆에 나란히 있으면 일반 장애물로 피함)
-                    ahead.append(float(s.min()))
-        if mov.any():
-            self.mov_pts = (tnow, P[mov])
-        if ahead and self.idx is not None:
-            sb = max(min(ahead) - MOV_GAP, self.ds)
-            kb = (self.idx + int(round(sb / self.ds))) % self.n
-            offs = np.arange(-1.7, 1.7001, 0.03)
-            B = self.R[kb] + offs[:, None] * self.N[kb]
-            B = B[self.m.clear(B) > 0.02]
-            if len(B):
-                self.mov_bar = (tnow, B)
-                self.mov_block_t = tnow
-                if tnow - getattr(self, '_t_follow_log', -99.0) > 2.0:
-                    self._t_follow_log = tnow
-                    print(f'[따라가기] 앞 차 {min(ahead):.2f} m → 추월 안 함, 거리 유지', flush=True)
-        return P[~mov]
-
-    def guard(self, P, v):
-        """마지막 안전장치(지도와 무관): 가장 최근 라이다 점(벽 포함) 중 앞으로 갈 경로에서 반폭+GUARD_M 안에 들어오는 점이 있으면
-        그 점 앞(차 앞면 + 5 cm)에서 멈출 수 있는 속도로 제한. 지도 오차·늦게 본 장애물·갑자기 선 앞 차 대비."""
-        if not self.raw or len(P) < 2:
-            return v
-        Q = self.raw[-1][1]
-        if self.now() - self.raw[-1][0] > 0.5 or not len(Q):
-            return v
-        S = np.r_[0.0, np.cumsum(np.hypot(*np.diff(P, axis=0).T))]
-        n = int(np.searchsorted(S, GUARD_LEN)) + 1
-        Pn, Sn = P[:n], S[:n]
-        near = np.hypot(Q[:, 0] - P[0, 0], Q[:, 1] - P[0, 1]) < GUARD_LEN + 0.5
-        if not near.any():
-            return v
-        d, j = cKDTree(Pn).query(Q[near], k=1)
-        ahead = Sn[j] > 0.02
-        stop = (d < HALF_W + GUARD_STOP) & ahead
-        soft = (d < HALF_W + GUARD_M) & ahead
-        if not soft.any():
-            return v
-        v2 = v.copy()
-        msg = ''
-        if soft.any():
-            s_soft = float(Sn[j[soft]].max())                    # 아슬아슬한 구간 끝까지 천천히
-            v2[S <= s_soft + 0.3] = np.minimum(v2[S <= s_soft + 0.3], V_CREEP)
-            msg = f'아슬아슬(경로에서 {float(d[soft].min()):.2f} m) → 천천히'
-        if stop.any():
-            s_obs = float(Sn[j[stop]].min())
-            room = s_obs - BODY_FRONT - 0.05 - S
-            v2 = np.minimum(v2, np.sqrt(2 * A_DEC * np.maximum(room, 0.0)))
-            msg = f'닿을 위치 {s_obs:.2f} m 앞(경로에서 {float(d[stop].min()):.2f} m) → 정지, 그 점을 장애물로 등록해 비켜 가는 길 탐색'
-            self.virt.append((self.now() + 5.0, Q[near][stop]))     # 지도엔 없지만 실제로 있는 벽·물체 → 다음 계획이 피해 감
-        # 가속 한계로 앞 구간 감속에 맞춰 부드럽게(뒤에서 앞으로)
-        for k in range(len(v2) - 2, -1, -1):
-            ds = S[k + 1] - S[k]
-            v2[k] = min(v2[k], math.sqrt(v2[k + 1] ** 2 + 2 * A_DEC * ds))
-        if v2[0] < v[0] - 0.05 and self.now() - getattr(self, '_t_guard_log', -99.0) > 2.0:
-            self._t_guard_log = self.now()
-            print(f'[안전장치] {msg} {v[0]:.2f}→{v2[0]:.2f}', flush=True)
-        return v2
-
-    def following(self):
-        self._ensure_moving()
-        return SAFE and self.now() - self.mov_block_t < 1.5
 
     # ---------- 레이스라인 투영 ----------
     def project(self, x, y):
@@ -776,10 +619,6 @@ class Race(Node):
         tv = self.now()
         self.virt = [v for v in self.virt if v[0] > tv]
         pts += [v[1] for v in self.virt]
-        self._ensure_moving()
-        for tm, q in (self.mov_pts, self.mov_bar):
-            if tv - tm < MOV_KEEP and len(q):
-                pts.append(q)
         if USE_BLOB_PTS and len(self.blob_pts):
             bp = self.blob_pts
             near = (np.abs(bp[:, 0] - x) < LOC_HALF) & (np.abs(bp[:, 1] - y) < LOC_HALF)
@@ -945,8 +784,6 @@ class Race(Node):
             x, y, yaw = p
             self.clear_recovery()
             self.obs = []
-            self.cand_hist = []
-            self.mov_tracks = []
             if ALIGN:
                 self.align_line(x, y, yaw, force=True)
             else:
@@ -982,7 +819,7 @@ class Race(Node):
             np.savez(f'.sim_tmp/block_{int(self.now())}.npz', pose=np.array([x, y, yaw]),
                      obs=np.vstack(pts) if pts else np.zeros((0, 2)), kk=kk)
         # 막힌 채 거의 정지 -> Hybrid A* 탈출 시도
-        if blocked and kk <= 3 and self.go and abs(self.v_meas) < 0.05 and not self.following():
+        if blocked and kk <= 3 and self.go and abs(self.v_meas) < 0.05:
             if self.blocked_t is None:
                 self.blocked_t = self.now()
             elif self.now() - self.blocked_t > 0.6:
@@ -1024,8 +861,6 @@ class Race(Node):
             sacc = np.concatenate([[0], np.cumsum(dsp)])
             vlim[sacc > sacc[-1] - STOP_MARGIN] = 0.0
         v = speed_profile(kap, dsm, vlim, abs(self.v_meas), v_end=0.0 if blocked else None)
-        if SAFE:
-            v = self.guard(P, v)
         self.plan = dict(P=P, v=v, tight=tight, t=self.now())
         self.prev_o = (ist[:kk + 1], o_seq)
         self.update_sides(i0, ist[:kk + 1], o_seq)
@@ -1280,13 +1115,6 @@ class Race(Node):
 
     # ---------- Hybrid A* 탈출 ----------
     def try_maneuver(self, x, y, yaw, i0, kk):
-        if SAFE:
-            # 안전 모드: 막혀도 스스로 꺾어 빠져나오지 않는다(좁은 곳 기동 중 접촉 위험) → 정지 대기.
-            # 5 s 넘게 갇히면 규정상 조종기 정지 후 심판이 방향 전환 → 재출발
-            if self.now() - getattr(self, '_t_wait_log', -99.0) > 3.0:
-                self._t_wait_log = self.now()
-                print('[대기] 앞이 막힘 → 안전 모드: 탈출 기동 안 함, 정지해서 기다림', flush=True)
-            return False
         self.pub.publish(Twist())
         t0 = time.time()
         step = int(round(DS_ST / self.ds))
@@ -1421,21 +1249,12 @@ class Race(Node):
         self.get_logger().warn(f'{"앞" if d > 0 else "뒤"} 막힘 -> 가상 장애물 표시')
 
     def start_reverse(self, tnow, pref):
-        if SAFE:
-            self.get_logger().warn('정지 감지 -> 안전 모드: 후진 안 함(대기)')
-            self.stuck_t = None
-            return False
         # 연달아 막히면(6s 안) 후진을 점점 길게: 0.9 -> 1.6 -> 2.3s
         self.n_rev = getattr(self, 'n_rev', 0) + 1 if tnow - getattr(self, 't_rev', -99.0) < 6.0 else 1
         self.t_rev = tnow
         rt = REV_T + 0.7 * min(self.n_rev - 1, 2)
         st = self.pick_reverse(pref)
         if st is None:
-            if SAFE:
-                # 안전 모드: 뒤가 막혀 있을 수 있음(상대 차 등) → 후진하지 않고 대기
-                self.get_logger().warn('정지 감지 -> 후진 경로 검사 실패 → 후진 안 함(대기)')
-                self.stuck_t = None
-                return False
             # 손 떼고 달려야 하므로 대기하지 않음: 검사 실패해도 가려던 쪽으로 조향하며 후진(앞코 돌리기)
             st = pref
             self.get_logger().warn(f'정지 감지 -> 후진 검사 실패, 그래도 후진(조향 {st:+.0f}, {rt:.1f}s)')
@@ -1444,7 +1263,6 @@ class Race(Node):
         self.recover_until = tnow + rt
         self.recover_steer = st
         self.stuck_t = None
-        return True
 
     def pick_reverse(self, pref):
         """후진 궤적(0.3m/s x REV_T) 충돌검사: 선호 조향 -> 직진 -> 반대 순"""
@@ -1549,7 +1367,7 @@ def main():
                     help='local planner 끔: 레이스라인만 추종(장애물 회피 없음, Q1 장애물 없는 맵 전용)')
     a = ap.parse_args()
     global NO_SLOW
-    NO_SLOW = not (a.slow or SAFE)
+    NO_SLOW = not a.slow
     stem = os.path.splitext(a.map)[0]
     if a.line is None:
         a.line = stem + '_raceline.csv'
@@ -1591,9 +1409,6 @@ def main():
         M2O_TAU = 0.5                                   # 자체 PF는 AMCL보다 매끄러움 → 보정을 빨리 따라감
         print(f'[실차 모드] {PROF["name"]}: 명령 {PROF["topics"]["cmd"]}, WB {WB}, K_MAX {K_MAX:.2f}, V_MAX {V_MAX}, '
               f'sim_time {a.sim_time}', flush=True)
-    elif os.environ.get('SIM_BODY'):            # 시뮬 테스트 전용: 가제보 차 크기 "길이,폭" (실차는 프로파일)
-        Lb, Wb = (float(v) for v in os.environ['SIM_BODY'].split(','))
-        print(f'[차체] 시뮬 SIM_BODY {set_body({"vehicle": {"length": Lb, "width": Wb}})}', flush=True)
     # Ctrl+C 를 rclpy 가 가로채 통신을 먼저 끊지 않게: KeyboardInterrupt 로 받아 정지 명령을 보낸 뒤 종료
     rclpy.init(signal_handler_options=SignalHandlerOptions.NO)
     node = Race(a)

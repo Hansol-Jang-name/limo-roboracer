@@ -113,7 +113,7 @@ def load_robot(robot, calib='auto', log=print):
 
 def configure_driver(rd, prof, vmax, lite=False, slow=False, clear=None, alat=2.2):
     """race_driver 모듈 전역값을 실차 프로파일로 설정 (race_driver.py main 의 --robot 처리와 같다)."""
-    rd.NO_SLOW = not (slow or getattr(rd, 'SAFE', False))   # 안전 모드: 좁은 곳 감속 항상 켬
+    rd.NO_SLOW = not slow
     if rd.lite_wanted(lite, prof):          # lite: true/false 또는 auto(= 프로파일 planner.lite)
         rd.set_lite()
         print(f'[lite] 정거장 {rd.N_ST}개, 횡후보 {len(rd.OFFS)}개, 능선 {rd.N_RIDGE}', flush=True)

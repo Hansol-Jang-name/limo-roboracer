@@ -79,7 +79,6 @@ class LocalPlanner(RaceBase):
         self.recover_until = 0.0
         self.recover_steer = 0.0
         self.raw = []
-        self.init_moving()                       # 안전 모드: 움직이는 차 인식 상태(race_driver.Race.init_moving)
         self.raw_dt = None
         self.tight_static = False
         self.create_timer(0.1, self.plan_step, callback_group=cg_plan)
@@ -147,8 +146,7 @@ class LocalPlanner(RaceBase):
         return ok
 
     def start_reverse(self, tnow, pref):
-        if super().start_reverse(tnow, pref) is False:     # 안전 모드: 후진 경로가 막혀 있으면 후진하지 않음
-            return
+        super().start_reverse(tnow, pref)
         self.send_plan(RacePlan.REVERSE)
 
     # ---------- controller 이벤트 ----------

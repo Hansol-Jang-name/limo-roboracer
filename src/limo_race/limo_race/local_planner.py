@@ -27,7 +27,7 @@ from limo_race.planner_base import RaceBase, cleanup, rd, stop_tf, wait_map_line
 
 from raceline import GridMap  # noqa: E402
 
-PARAMS = dict(robot='limo_pro', calib='auto', sim=False, vmax=1.0, lite='auto', slow=False, global_only=False)
+PARAMS = dict(robot='limo_pro', calib='auto', sim=False, vmax=1.0, lite='auto', slow=False, global_only=False, clear=0.22, alat=2.2)
 MAN_TIMEOUT = 30.0      # controller 가 탈출 결과를 안 알려 오면 이 시간 뒤 해제
 
 
@@ -176,7 +176,7 @@ def main():
     rclpy.init()
     prm = common.read_params(PARAMS)
     prof, _ = common.load_robot(prm['robot'], prm['calib'], log=lambda s: print('[local_planner] ' + s, flush=True))
-    common.configure_driver(rd, prof, prm['vmax'], prm['lite'], prm['slow'])
+    common.configure_driver(rd, prof, prm['vmax'], prm['lite'], prm['slow'], prm['clear'], prm['alat'])
     r = wait_map_line('local_planner')
     if r is None:
         return

@@ -47,6 +47,13 @@ if $SUDO docker ps -a --format '{{.Names}}' 2>/dev/null | grep -qx limo_race; th
   $SUDO docker exec limo_race pkill -9 -f "lib/limo_race/" >/dev/null 2>&1 || true
   $SUDO docker rm -f limo_race >/dev/null 2>&1 || true
 fi
+# 앞사람이 남긴 다른 컨테이너: 같은 도메인 0 에서 모터 명령·/initialpose·/map 같은 토픽을 내면 우리 차에 섞인다
+# → 묻지 않고 멈춘다(지우지 않음, 'sudo docker start 이름' 으로 되살릴 수 있음)
+OTHERS=$($SUDO docker ps --format '{{.Names}}' 2>/dev/null | grep -vx limo_race || true)
+if [ -n "$OTHERS" ]; then
+  say "돌고 있던 다른 컨테이너 멈춤(지우지 않음): $(echo $OTHERS)"
+  $SUDO docker stop -t 3 $OTHERS >/dev/null 2>&1 || true
+fi
 DRV="pro_driver.launch.py|teleop_launch.py|limo_base_ackerman.launch|limo_ackerman_base|limo_base_node|ydlidar_ros2_driver_node|ekf_node|robot_state_publisher|joint_state_publisher"
 if pgrep -f "$DRV" >/dev/null; then
   say "남아 있던 드라이버 종료: $(pgrep -f "$DRV" | wc -l)개"

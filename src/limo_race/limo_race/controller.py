@@ -15,7 +15,7 @@ import time
 import numpy as np
 import rclpy
 import tf2_ros
-from geometry_msgs.msg import PoseStamped, Twist
+from geometry_msgs.msg import PoseStamped, PoseWithCovarianceStamped, Twist
 from limo_race_msgs.msg import ControlEvent, RacePlan
 from nav_msgs.msg import Odometry, Path
 from rclpy.callback_groups import MutuallyExclusiveCallbackGroup
@@ -30,7 +30,7 @@ from limo_race.planner_base import RaceBase, rd, stop_tf, wait_map_line
 
 from robot_profile import CmdSender  # noqa: E402
 
-PARAMS = dict(robot='limo_pro', calib='auto', sim=False, vmax=1.0, go=False, learn=True)
+PARAMS = dict(robot='limo_pro', calib='auto', sim=False, vmax=1.0, go=False, learn=True, alat=2.2, steer=0.0)
 HOLD_T = 5.0            # 막힘을 알린 뒤 planner 응답(후진/탈출 경로)을 기다리며 정지하는 최대 시간
 
 
@@ -67,9 +67,29 @@ class Controller(RaceBase):
         self.stalled = False
         self.ready = False
         self.t_pose = 0.0
+        self.banner = None              # 처음 출발 전 안내: None / 'wait'(SWB 올리기) / 'ready'(Enter = 출발)
+        self.t_banner = 0.0
+        self.create_subscription(PoseWithCovarianceStamped, '/initialpose', self.on_initpose, 1, callback_group=cg_ctrl)
         self.create_timer(0.025, self.control_step, callback_group=cg_ctrl)
         self.tfb = tf2_ros.Buffer()
         self.tfl = tf2_ros.TransformListener(self.tfb, self, spin_thread=True)
+
+    def on_initpose(self, _):
+        self.banner = None              # 2D Pose 를 다시 찍으면 안내를 처음부터 다시
+        self.t_banner = self.now() + 0.5  # localizer 가 확정할 시간
+
+    def start_banner(self, tnow):
+        """처음 출발 전에만: 위치 확정 + 계획 준비 뒤 SWB 위치에 맞춰 할 일을 크게 안내(상태가 바뀌면, 그대로면 5 s 마다 다시)."""
+        if self.go or not self.ready or not getattr(self, 'loc_ok', True) or tnow < self.t_banner:
+            return
+        st = 'wait' if self.cmode in rd.MANUAL_MODES else 'ready'
+        if st == self.banner and tnow - self.t_banner < 5.0:
+            return
+        self.banner, self.t_banner = st, tnow
+        if st == 'wait':
+            print('[대기] 위치 OK → 조종기 SWB 를 위로 올리세요', flush=True)
+        else:
+            print('==================== 준비 완료: Enter = 출발 ====================', flush=True)
 
     def on_line(self, m):
         """local_planner 가 출발 전 차 위치·방향에 맞춘 레이스라인(같은 점 → 같은 인덱스)"""
@@ -122,6 +142,7 @@ class Controller(RaceBase):
             self.ready = True
             print('READY - 출발:  ros2 run limo_race go   (또는 ros2 topic pub --once /race/go std_msgs/msg/Empty)',
                   flush=True)
+        self.start_banner(tnow)
         if tnow < self.hold_until and self.man is None and tnow >= self.recover_until:
             self.update_m2o()               # planner 응답 대기: 정지
             self.pub.publish(Twist())
@@ -174,7 +195,10 @@ def main():
     signal.signal(signal.SIGTERM, _interrupt)       # launch 가 SIGTERM 으로 올려 보내도 정지 명령은 보낸다
     prm = common.read_params(PARAMS)
     prof, _ = common.load_robot(prm['robot'], prm['calib'], log=lambda s: print('[controller] ' + s, flush=True))
-    common.configure_driver(rd, prof, prm['vmax'])
+    if prm['steer'] > 0:                # steer:=0.68 처럼 조향 배율 직접 지정(작을수록 더 꺾음)
+        prof.setdefault('calib', {})['steer_scale'] = float(prm['steer'])
+        print(f'[controller] [조향 배율] {prm["steer"]:.3f} (직접 지정)', flush=True)
+    common.configure_driver(rd, prof, prm['vmax'], alat=prm['alat'])
     node = None
     try:
         r = wait_map_line('controller', need_map=False)

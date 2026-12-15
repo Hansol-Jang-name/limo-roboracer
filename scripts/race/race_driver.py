@@ -138,7 +138,7 @@ PERSIST_R = 0.06        # 가는 물체: 이웃이 적어도 직전 스캔 같�
 def set_body(prof):
     """실차 프로파일(차 길이·폭 + 범퍼)로 차체 원 모델과 기준 거리를 다시 계산한다.
     차체 = base_link 기준 x ∈ [-L/2, L/2 + 범퍼앞], 반폭 W/2 + 범퍼옆 → 진행방향 원 5개로 덮는다.
-    기준 거리는 시뮬 값(반경 0.1325: C_HARD +0.0325, C_TIGHT +0.0095, C_START -0.0125)과 같은 여유를 유지한다."""
+    기준 거리: SAFE 면 C_HARD = 반경 +SAFE_MARGIN(7.5 cm), C_TIGHT +SAFE_TIGHT(4.5 cm). 아니면 형 기본 +0.0525(5 cm)/+0.0095, C_START -0.0125."""
     global BODY_OFF, C_HARD, C_TIGHT, C_START, BODY_FRONT, BODY_REAR, HALF_W
     v = prof['vehicle']
     L, W = float(v['length']), float(v['width'])
@@ -150,7 +150,7 @@ def set_body(prof):
     s = (xf - xr) / n
     r = math.hypot(hw, s / 2)
     BODY_OFF = tuple(float(round(xr + s / 2 + s * i, 4)) for i in range(n))
-    C_HARD = round(r + (SAFE_MARGIN if SAFE else 0.0325), 4)
+    C_HARD = round(r + (SAFE_MARGIN if SAFE else 0.0525), 4)
     C_TIGHT = round(r + (SAFE_TIGHT if SAFE else 0.0095), 4)
     C_START = round(r - 0.0125, 4)
     BODY_FRONT = xf + 0.04
@@ -313,6 +313,14 @@ class Race(Node):
         i = int(np.argmin(np.hypot(R[:, 0] - x, R[:, 1] - y)))
         t = R[(i + 1) % len(R)] - R[i - 1]
         rev = abs(math.atan2(math.sin(yaw - math.atan2(t[1], t[0])), math.cos(yaw - math.atan2(t[1], t[0])))) > math.pi / 2
+        # 출발한 뒤(SWB 정지 후 다시 놓기·위치 후보 바뀜으로 다시 맞출 때)는 처음 출발 방향을 유지(역주행 방지).
+        # 차가 반대를 보고 놓였으면 레이스라인 방향은 그대로 두고 차가 돌아서 간다.
+        if self.go:
+            if getattr(self, 'go_rev', None) is None:
+                self.go_rev = bool(getattr(self, 'aligned_rev', False))
+            if rev != self.go_rev:
+                print('[방향] 차가 처음 출발 방향과 반대로 놓임 → 처음 방향 유지(역주행 안 함)', flush=True)
+            rev = self.go_rev
         if rev:
             R = R[::-1]
             i = len(R) - 1 - i
@@ -1517,8 +1525,11 @@ def main():
     ap.add_argument('--slow', action='store_true', help='좁은 곳 감속 켬(예전 기본 동작)')
     ap.add_argument('--robot', default=None, help='실차 모드: limo1 | limo_pro (프로파일). 위치는 localizer.py의 TF map→odom')
     ap.add_argument('--calib', default=None, help='로봇별 보정 yaml')
+    ap.add_argument('--steer', type=float, default=0.0, help='실차: 조향 배율 직접 지정(보정 파일 steer_scale 대신, 작을수록 더 꺾음)')
     ap.add_argument('--sim', action='store_true', help='--robot 과 함께: 시뮬 시간 사용(실차 흉내 시뮬)')
     ap.add_argument('--vmax', type=float, default=None, help='최고 속도 m/s (첫 실차 시험은 0.3~0.5)')
+    ap.add_argument('--clear', type=float, default=None, help='벽 여유(레이스라인 raceline.py --clear 와 같은 값, 기본 0.30)')
+    ap.add_argument('--alat', type=float, default=None, help='커브 감속 횡가속 한계(기본 2.2, 1.2 = 급커브 감속)')
     ap.add_argument('--lite', action='store_true', help='계산 줄이기(Jetson Nano): 정거장 12개, 횡후보 0.12 m, 능선 3')
     ap.add_argument('--no-lite', action='store_true', help='실차 프로파일이 lite 를 기본으로 켜도(planner.lite) 끈다')
     ap.add_argument('--no-learn', action='store_true', help='실차: 주행 중 조향 자동 보정 끄기(보정 파일 값 고정)')
@@ -1535,7 +1546,14 @@ def main():
         a.traj = stem + '_traj.csv'
     a.odom = a.init is None
     a.sim_time = True
-    global PROF, WB, REAR, K_MAX, TRACK_RATIO, V_MAX, M2O_TAU, LEARN, ALIGN
+    global PROF, WB, REAR, K_MAX, TRACK_RATIO, V_MAX, M2O_TAU, LEARN, ALIGN, C_SOFT
+    if a.clear:
+        C_SOFT = a.clear
+    elif a.robot:
+        C_SOFT = 0.22                                   # 실차 기본(레이스라인 clear 0.22 와 같게)
+    global A_LAT
+    if a.alat:
+        A_LAT = a.alat
     LEARN = not a.no_learn
     ALIGN = not a.no_align
     if a.vmax is not None:
@@ -1543,6 +1561,9 @@ def main():
     if a.robot:
         from robot_profile import load_profile
         PROF = load_profile(a.robot, a.calib)
+        if a.steer > 0:
+            PROF.setdefault('calib', {})['steer_scale'] = a.steer
+            print(f'[조향 배율] {a.steer:.3f} (직접 지정)', flush=True)
     if (a.lite or lite_wanted('auto', PROF)) and not a.no_lite:
         set_lite()
         print(f'[lite] 정거장 {N_ST}개({N_ST * DS_ST:.1f} m), 횡후보 {len(OFFS)}개, 능선 {N_RIDGE}', flush=True)

@@ -5,7 +5,7 @@
 표준 = P5 8비트, 벽 0 / 미관측 205 / 빈칸 254, mode trinary, negate 0, origin 각도 0 (loop_mapper 저장 형식과 같다).
 우리 코드(레이스라인·위치추정·주행)는 이 형식만 가정하므로 여기서 한 번에 맞춘다.
 읽는 규칙 = ROS map_server: 밝기 v(색이면 평균) → p = (255 − v)/255 (negate 1 이면 v/255).
-  trinary·scale: p > occupied_thresh = 벽, p < free_thresh = 빈칸, 그 사이 = 미관측 (알파 < 128 = 미관측)
+  trinary·scale: p > occupied_thresh = 벽, p < free_thresh = 빈칸, 그 사이 = 미관측 (알파 < 128 = 미관측). 단 밝기 205 는 항상 미관측(map_saver 저장값)
   raw: v 가 점유율(0~100) 그대로, 100 초과 = 미관측
 잡점 정리: 벽과 떨어진 30 cm 미만 점유 덩어리(지도 잡음·먼지·매핑 때 지나간 사람 발) = 빈칸으로. 레이스라인이 이것을 장애물로 보고 돌아가면
   곡률이 커진다(시뮬 망가뜨린 지도 1.40 → 1.66~2.65). 진짜 작은 물체는 주행 중 라이다가 실시간으로 잡는다.
@@ -52,6 +52,9 @@ def classify(g, alpha, y):
     p = g / 255.0 if int(y.get('negate', 0)) else (255.0 - g) / 255.0
     out[p > occ_t] = 0
     out[p < free_t] = 254
+    if not int(y.get('negate', 0)):
+        out[np.abs(g - 205) < 1] = 205      # 205 = map_saver 의 미관측 값. free_thresh 0.25 로 저장된 지도(조교 practice_map)는
+                                            # 규칙대로면 p 0.196 < 0.25 = 빈칸이 돼 레이스라인이 트랙 밖으로 나간다
     if alpha is not None:
         out[alpha < 128] = 205
     return out

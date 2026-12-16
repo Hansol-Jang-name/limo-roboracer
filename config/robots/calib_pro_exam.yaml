@@ -1,0 +1,9 @@
+# LIMO Pro 시험용 보정 (2026-12-15). calib:=auto 가 이름순 마지막 파일을 고르므로 기본으로 쓰인다.
+# 실측 원본 = calib_pro_1118.yaml(steer_scale 0.725). 여기서는 조향만 약 11 % 세게(작을수록 더 꺾음):
+#   시뮬(사진으로 재현한 기말 트랙)에서 15 % 덜 꺾이는 로봇이 매 바퀴 벽에 닿던 것이 없어지고, 25 % 더 꺾이는 로봇도 무접촉. 실차 미검증.
+# 원래 값으로 달리기: race given 지도 steer:=0.725
+calib:
+  steer_scale: 0.65
+  steer_trim: -0.0065
+  speed_scale: 0.99
+  odom_scale: 1.0
